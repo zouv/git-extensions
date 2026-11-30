@@ -6,6 +6,12 @@ export interface RepoInfo {
   isEmpty: boolean;
 }
 
+/** 打开页签的目录探测结果；exists=false 时页签显示目录失效标记。 */
+export interface RepoPathStatus {
+  path: string;
+  exists: boolean;
+}
+
 /** Repository 菜单允许编辑的固定配置文件。 */
 export type RepoFileTarget = "gitignore" | "exclude" | "gitattributes" | "mailmap" | "config";
 export type GitMaintenanceAction = "gc" | "delete-index-lock";

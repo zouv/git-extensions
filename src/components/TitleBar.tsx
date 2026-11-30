@@ -17,8 +17,11 @@ interface Props {
   repos: RepoInfo[];
   activePath: string | null;
   meta: Record<string, SessionMeta>;
+  /** 目录已不存在的仓库路径；页签显示感叹号。 */
+  missingPaths: ReadonlySet<string>;
   repoGroups: RepoGroupConfig;
   onActivate: (path: string) => void;
+  onClearActive: () => void;
   onClose: (path: string) => void;
   onCloseOthers: (path: string) => void;
   onOpen: () => void;
@@ -29,6 +32,7 @@ interface Props {
   onSettings: () => void;
   onCopyPath: (path: string) => void;
   onReveal: (path: string) => void;
+  onRelocate: (path: string) => void;
   onReorderRepo: (orderedPaths: string[]) => void;
   onReorderGroupRepos: (groupId: string, orderedPaths: string[]) => void;
   onReorderGroups: (orderedGroupIds: string[]) => void;
@@ -103,18 +107,21 @@ export default function TitleBar(props: Props) {
         repos={props.repos}
         activePath={props.activePath}
         meta={props.meta}
+        missingPaths={props.missingPaths}
         repoGroups={config}
         groupNavMode={props.groupNavMode}
         restoring={props.restoringTabs}
         onSetAlias={props.onSetRepoAlias}
         onSetGroup={props.onSetRepoGroup}
         onActivate={props.onActivate}
+        onClearActive={props.onClearActive}
         onClose={props.onClose}
         onCloseOthers={props.onCloseOthers}
         onOpen={props.onOpen}
         onOpenRightOf={props.onOpenRightOf}
         onCopyPath={props.onCopyPath}
         onReveal={props.onReveal}
+        onRelocate={props.onRelocate}
         onReorder={props.onReorderRepo}
         onReorderGroupRepos={props.onReorderGroupRepos}
         onReorderGroups={props.onReorderGroups}

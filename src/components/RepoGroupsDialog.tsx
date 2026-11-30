@@ -16,6 +16,8 @@ import { useDirtyClose } from "../ui/useDirtyClose";
 import GroupAvatar from "./GroupAvatar";
 import GroupColorPanel from "./GroupColorPanel";
 import RepositoryRecordList, { repositoryRecordMatches } from "./RepositoryRecordList";
+import RepositoryDirectoryDialog from "./RepositoryDirectoryDialog";
+import type { DirectoryChangeResult } from "./RepositoryDirectoryDialog";
 import type { SessionMeta } from "./RepositoryTabs";
 
 export interface RepoGroupsDialogProps {
@@ -35,7 +37,8 @@ export interface RepoGroupsDialogProps {
   onAdd: (groupId: string) => Promise<void>;
   onCloseRepos: (paths: string[]) => Promise<void>;
   onRemove: (paths: string[]) => Promise<void>;
-  onRelocate: (path: string) => Promise<void>;
+  /** 设置仓库目录：打开页签原位重绑定，未打开记录直接迁移。 */
+  onSetDirectory: (path: string, directory: string) => Promise<DirectoryChangeResult>;
 }
 
 type Editor = { kind: "create"; initial: string; value: string }
@@ -72,6 +75,7 @@ export default function RepoGroupsDialog(props: RepoGroupsDialogProps) {
   const [moveTo, setMoveTo] = useState(DEFAULT_GROUP_ID);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
+  const [directoryTarget, setDirectoryTarget] = useState<string | null>(null);
   const [colorPanel, setColorPanel] = useState<{ id: string; x: number; y: number } | null>(null);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
@@ -101,6 +105,7 @@ export default function RepoGroupsDialog(props: RepoGroupsDialogProps) {
   const selectedPaths = visible.filter((record) => selected.has(record.path)).map((record) => record.path);
   const selectedOpened = selectedPaths.filter((path) => openPaths.has(path));
   const focused = visible.find((record) => record.path === focusedPath) ?? visible[0];
+  const directoryRecord = directoryTarget ? records.find((record) => record.path === directoryTarget) : undefined;
   const errors = { ...localErrors, ...props.errors };
   const editorKey = editor
     ? editor.kind === "alias" ? `alias:${editor.path}`
@@ -122,6 +127,9 @@ export default function RepoGroupsDialog(props: RepoGroupsDialogProps) {
       return next.size === old.size ? old : next;
     });
   }, [records]);
+  useEffect(() => {
+    if (directoryTarget && !records.some((record) => record.path === directoryTarget)) setDirectoryTarget(null);
+  }, [directoryTarget, records]);
 
   const run = async (action: () => Promise<void>, path?: string) => {
     if (propsRef.current.busy || operationRef.current) return;
@@ -139,11 +147,7 @@ export default function RepoGroupsDialog(props: RepoGroupsDialogProps) {
   const openRecord = (path: string) => void run(async () => {
     if (await propsRef.current.onOpen(path)) {
       setLocalErrors((old) => { const next = { ...old }; delete next[path]; return next; });
-    } else setLocalErrors((old) => ({ ...old, [path]: "打开失败。请重新定位仓库目录，或从列表中移除。" }));
-  }, path);
-  const relocateRecord = (path: string) => void run(async () => {
-    await propsRef.current.onRelocate(path);
-    setLocalErrors((old) => { const next = { ...old }; delete next[path]; return next; });
+    } else setLocalErrors((old) => ({ ...old, [path]: "打开失败。请设置仓库目录，或从列表中移除。" }));
   }, path);
   const toggleSelection = (path: string) => setSelected((old) => {
     const next = new Set(old);
@@ -371,7 +375,7 @@ export default function RepoGroupsDialog(props: RepoGroupsDialogProps) {
     return [
       { id: "open", label: openPaths.has(path) ? "激活仓库" : "打开仓库", disabled: locked, onSelect: () => openRecord(path) },
       { id: "alias", label: "编辑显示别名…", disabled: locked || !target, onSelect: () => void beginEditor({ kind: "alias", path, initial: config.aliases[path] ?? "", value: config.aliases[path] ?? "" }) },
-      { id: "relocate", label: "重新定位目录…", disabled: locked, onSelect: () => relocateRecord(path) },
+      { id: "relocate", label: "设置目录…", disabled: locked, onSelect: () => setDirectoryTarget(path) },
       { id: "close", label: "关闭页签（保留在列表中）", disabled: locked || !openPaths.has(path), onSelect: () => void run(() => propsRef.current.onCloseRepos([path])) },
       { id: "separator", separator: true },
       { id: "remove", label: "从列表移除…（不删磁盘文件）", danger: true, disabled: locked, onSelect: () => void run(() => propsRef.current.onRemove([path])) },
@@ -453,7 +457,7 @@ export default function RepoGroupsDialog(props: RepoGroupsDialogProps) {
             <span className="repository-manager-focused-name muted" title={focused?.path}>{focused ? displayRepoName(config, focused) : "选中仓库以操作"}</span>
             <button disabled={locked || !focused} onClick={() => focused && openRecord(focused.path)}>{focused && openPaths.has(focused.path) ? "激活" : "打开"}</button>
             <button disabled={locked || !focused} onClick={() => focused && void beginEditor({ kind: "alias", path: focused.path, initial: config.aliases[focused.path] ?? "", value: config.aliases[focused.path] ?? "" })}>编辑别名…</button>
-            <button disabled={locked || !focused} onClick={() => focused && relocateRecord(focused.path)}>重新定位…</button>
+            <button disabled={locked || !focused} onClick={() => focused && setDirectoryTarget(focused.path)}>设置目录…</button>
             <button disabled={locked || !focused} aria-haspopup="menu" onClick={(event) => { if (!focused) return; const rect = event.currentTarget.getBoundingClientRect(); setMenu({ kind: "record", path: focused.path, x: rect.left, y: rect.bottom }); }}>更多 ▾</button>
           </div>
           {editor && <form className="repository-manager-editor" onSubmit={(event) => { event.preventDefault(); saveEditor(); }}>
@@ -473,6 +477,22 @@ export default function RepoGroupsDialog(props: RepoGroupsDialogProps) {
       </div>
     </Dialog>
     {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems} ariaLabel={menu.kind === "group" ? "分组标题操作" : "仓库操作"} onClose={() => setMenu(null)} />}
+    {directoryRecord && <RepositoryDirectoryDialog
+      key={directoryRecord.path}
+      repoName={displayRepoName(config, directoryRecord)}
+      initialPath={directoryRecord.path}
+      opened={openPaths.has(directoryRecord.path)}
+      busy={locked}
+      onSubmit={async (directory) => {
+        const result = await propsRef.current.onSetDirectory(directoryRecord.path, directory);
+        if (result.ok) setLocalErrors((old) => {
+          if (!(directoryRecord.path in old)) return old;
+          const next = { ...old }; delete next[directoryRecord.path]; return next;
+        });
+        return result;
+      }}
+      onClose={() => setDirectoryTarget(null)}
+    />}
     {colorPanel && (() => {
       const target = groupById(config, colorPanel.id);
       return target ? <GroupColorPanel x={colorPanel.x} y={colorPanel.y} color={target.color}

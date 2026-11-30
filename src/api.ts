@@ -11,6 +11,7 @@ import type {
   FileLogEntry,
   LogBatch,
   RepoInfo,
+  RepoPathStatus,
   StashInfo,
   StatusSnapshot,
   SubmoduleInfo,
@@ -60,6 +61,7 @@ function writeInvoke<T>(command: string, args: { path: string; [key: string]: un
 
 export const api = {
   openRepo: (path: string) => invoke<RepoInfo>("open_repo", { path }),
+  checkRepoPaths: (paths: string[]) => invoke<RepoPathStatus[]>("check_repo_paths", { paths }),
   getBranches: (path: string) => invoke<BranchInfo[]>("get_branches", { path }),
   startLog: (path: string, requestId: number, maxCount?: number, revspec?: string | null) =>
     invoke<void>("start_log", { path, requestId, maxCount, revspec }),

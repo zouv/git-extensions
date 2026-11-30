@@ -9,6 +9,7 @@ import type { RepoGroup, RepoGroupConfig } from "../repoGroups";
 import type { GroupNavMode } from "../settings";
 import { insertionIndex, movePath } from "../tabOrder";
 import { loadCollapsedTabGroups, saveCollapsedTabGroups } from "../tabGroupState";
+import { focusAfterGroupCollapse } from "../tabGroupFocus";
 import { disambiguateLabels } from "../repoIdentity";
 import type { IconName } from "../ui/Icon";
 import Icon from "../ui/Icon";
@@ -24,6 +25,8 @@ interface Props {
   repos: RepoInfo[];
   activePath: string | null;
   meta: Record<string, SessionMeta>;
+  /** 应用探测到目录已不存在的仓库路径；页签显示感叹号并提示右键修改目录。 */
+  missingPaths: ReadonlySet<string>;
   repoGroups: RepoGroupConfig;
   /** tab：分组图标显示在页签内；pin：显示独立的 Pin 图标栏。 */
   groupNavMode: GroupNavMode;
@@ -32,12 +35,16 @@ interface Props {
   onSetAlias: (path: string, alias: string) => void;
   onSetGroup: (path: string, groupId: string) => void;
   onActivate: (path: string) => void;
+  /** 收起分组后没有可聚焦的仓库时清空活动页签。 */
+  onClearActive: () => void;
   onClose: (path: string) => void;
   onCloseOthers: (path: string) => void;
   onOpen: () => void;
   onOpenRightOf: (path: string) => void;
   onCopyPath: (path: string) => void;
   onReveal: (path: string) => void;
+  /** 修改打开页签对应的仓库目录（目录被移动 / 删除时使用）。 */
+  onRelocate: (path: string) => void;
   onReorder: (orderedPaths: string[]) => void;
   /** Tab 模式：只重排某个分组内的页签。 */
   onReorderGroupRepos: (groupId: string, orderedPaths: string[]) => void;
@@ -412,13 +419,29 @@ export default function RepositoryTabs(props: Props) {
   };
 
   const toggleGroup = useCallback((groupId: string) => {
+    const collapsing = !collapsedGroups.has(groupId);
+    if (collapsing) {
+      // 被收起的组里若含当前活动页签，只在组外仍展开的页签中回退，避免自动展开其它已收起分组。
+      const target = focusAfterGroupCollapse(
+        groupIds,
+        (path) => groupForRepo(props.repoGroups, path),
+        props.repos,
+        groupId,
+        props.activePath,
+        (id) => collapsedGroups.has(id),
+      );
+      if (target !== undefined) {
+        if (target) props.onActivate(target);
+        else props.onClearActive();
+      }
+    }
     setCollapsedGroups((prev) => {
       const next = new Set(prev);
       if (next.has(groupId)) next.delete(groupId);
       else next.add(groupId);
       return next;
     });
-  }, []);
+  }, [collapsedGroups, groupIds, props.activePath, props.onActivate, props.onClearActive, props.repoGroups, props.repos]);
 
   const tabKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>, repo: RepoInfo) => {
     if (event.target !== event.currentTarget) return;
@@ -477,6 +500,7 @@ export default function RepositoryTabs(props: Props) {
 
   const renderTab = (repo: RepoInfo, group: RepoGroup) => {
     const state = props.meta[repo.path];
+    const missing = props.missingPaths.has(repo.path);
     const style = { "--repo-group-color": group.color } as CSSProperties;
     const displayName = displayRepoName(props.repoGroups, repo);
     const pathTitle = props.repoGroups.aliases[repo.path] ? `${displayName}（${repo.path}）` : repo.path;
@@ -493,7 +517,7 @@ export default function RepositoryTabs(props: Props) {
         role="tab"
         aria-selected={repo.path === props.activePath}
         tabIndex={repo.path === props.activePath ? 0 : -1}
-        title={`${pathTitle} · 分组：${group.name} · 分支：${repo.headBranch ?? "detached HEAD"}`}
+        title={`${pathTitle} · 分组：${group.name} · 分支：${repo.headBranch ?? "detached HEAD"}${missing ? " · 仓库目录不存在，右键可修改目录" : ""}`}
         style={style}
         onPointerDown={(event) => beginDrag(event, repo)}
         onPointerMove={moveDrag}
@@ -517,7 +541,8 @@ export default function RepositoryTabs(props: Props) {
             : <RepoAvatar path={repo.path} name={displayName} />}
         </span>
         <span className="repository-tab-name">{label(repo)}</span>
-        {state?.conflictCount ? <span className="tab-badge conflict">{state.conflictCount}</span> : state?.dirty ? <span className="dirty-dot" title="有未保存草稿" /> : state?.error ? <span className="tab-error" title={state.error} aria-label="读取失败"><Icon name="warning" size={12} /></span> : null}
+        {missing && <span className="tab-missing" title="仓库目录不存在，右键可修改目录" aria-label="仓库目录不存在">!</span>}
+        {state?.conflictCount ? <span className="tab-badge conflict">{state.conflictCount}</span> : state?.dirty ? <span className="dirty-dot" title="有未保存草稿" /> : state?.error && !missing ? <span className="tab-error" title={state.error} aria-label="读取失败"><Icon name="warning" size={12} /></span> : null}
         <button
           className="tab-close"
           aria-label={`关闭 ${label(repo)}`}
@@ -613,6 +638,7 @@ export default function RepositoryTabs(props: Props) {
         { id: "sep-order", separator: true },
         { id: "open-right", label: "在右侧打开仓库…", icon: "plus" as IconName, onSelect: () => props.onOpenRightOf(menu.repo.path) },
         { id: "sep-edit", separator: true },
+        { id: "relocate", label: "修改仓库目录…", icon: "folder-open" as IconName, title: "选择新的仓库目录并重新打开此页签", disabled: props.meta[menu.repo.path]?.busy, onSelect: () => props.onRelocate(menu.repo.path) },
         { id: "group", label: "移动到分组", icon: "group" as IconName, children: props.repoGroups.groups.map((group) => ({
           id: `group-${group.id}`,
           label: group.id === DEFAULT_GROUP_ID ? "未分组" : group.name,

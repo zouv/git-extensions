@@ -108,6 +108,8 @@ kbd { font: 11px Consolas, monospace; }
 .repository-add { width: 30px; height: 28px; border-radius: 4px; align-self: center; flex: 0 0 auto; margin: 0 6px; }
 .dirty-dot { display: inline-block; width: 7px; height: 7px; background: var(--yellow); border-radius: 50%; flex: 0 0 auto; }
 .tab-error { display: inline-flex; color: #ffc078; flex: 0 0 auto; }
+/* 目录被移动 / 删除：页签上的感叹号，提示右键可重新定位。 */
+.tab-missing { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 14px; height: 14px; border-radius: 50%; background: var(--red); color: #fff; font-size: 10px; font-weight: 700; line-height: 1; }
 .tab-badge, .count-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: #29313c; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .tab-badge.conflict { background: #55352a; color: #ffc078; }
 .repo-host { display: none; flex: 1; min-height: 0; }

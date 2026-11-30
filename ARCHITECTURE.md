@@ -48,7 +48,7 @@ React (src/) ──invoke──> Rust 命令 (src-tauri/src/git/*) ──读─�
 | 改对比 / 冲突 / 交互式 Rebase | `src/components/CompareView.tsx`、`ConflictCenter.tsx`、`RebasePlanner.tsx`；后端 `diff.rs`、`status.rs`、`rebase.rs` | 提交图与高亮 Worker | §2、§3、§4；`ui-workspace §1–§3` |
 | 改文档 / 流程 | 对应的 `docs/` 篇章或根目录文档 | 源码 | AGENTS §5 |
 
-> 跨多个区域的任务才需要跨列读；仍然遵循「**先定位函数名，再只读那几个函数**」，不要整文件通读。
+> 跨区域任务才跨列读；仍遵循「**先定位函数名，再只读那几个函数**」，不要整文件通读。
 
 ---
 
@@ -59,7 +59,7 @@ React (src/) ──invoke──> Rust 命令 (src-tauri/src/git/*) ──读─�
 | `src-tauri/src/lib.rs` | Tauri 命令注册、插件与窗口生命周期；最后一个窗口销毁后退出 | 新增 / 删除 IPC 命令、改应用生命周期 |
 | `src-tauri/src/error.rs` | 统一错误 `GitError`（可序列化） | 新增错误类别 |
 | `src-tauri/src/git/mod.rs` | `open()`：按路径 discover 打开仓库 | 改仓库打开策略 |
-| `src-tauri/src/git/repo.rs` | 仓库信息、分支 / 远程列表、已合并分支、删除预检、worktree | 改仓库概览 / 分支 / remote / worktree 字段 |
+| `src-tauri/src/git/repo.rs` | 仓库信息、分支 / 远程列表、已合并分支、删除预检、worktree、目录存在性探测 | 改仓库概览 / 分支 / remote / worktree / 目录探测 |
 | `src-tauri/src/git/log.rs` | revwalk 流式日志、refs 收集、分支图 lane 布局、代际取消 | 改日志加载 / 图数据 |
 | `src-tauri/src/git/diff.rs` | 提交 / 工作区 / 双端文件清单与单文件 patch、大小保护 | 改 diff 数据 |
 | `src-tauri/src/git/status.rs` | 状态快照、真实 operation state（含 Bisect）、冲突四方内容 | 改状态分类 / 冲突读取 |
@@ -161,7 +161,7 @@ React (src/) ──invoke──> Rust 命令 (src-tauri/src/git/*) ──读─�
 
 | 调用方 | 路由 / 入口 | 关键字段 / 约定 |
 |---|---|---|
-| 前端 → 后端 | `open_repo` / `get_branches` / `get_status` | `path` 为仓库内任意路径，后端 discover；RepoInfo 的 headOid / headBranch 在空仓库可为 null；detached 返回 HEAD 名称与实际 OID；`get_branches` 不返回符号引用（如 `origin/HEAD`）；状态项 `path` / `oldPath` 为重命名新 / 旧路径 |
+| 前端 → 后端 | `open_repo` / `get_branches` / `get_status` | `path` 为仓库内任意路径，后端 discover；RepoInfo 的 headOid / headBranch 在空仓库可为 null；detached 返回 HEAD 名称与实际 OID；`get_branches` 不返回符号引用（如 `origin/HEAD`）；状态项 `path` / `oldPath` 为重命名新 / 旧路径；`check_repo_paths` 只 stat 目录供页签失效标记 |
 | 前端 → 后端 | `start_log` / `cancel_log` | `requestId` 代际号；cancel 只取消匹配代际；`maxCount` 默认 100000；revspec 非空只从指定 ref 出发，为空时从 HEAD + refs 出发并排除 `refs/git-extensions/backups/`、`refs/original/` 与符号引用 |
 | 后端 → 前端 | `log-batch` 事件 | `requestId`、`revisions[]`、`done`、`error` |
 | 前端 → 后端 | `get_commit` / `get_commit_diff` | `oid` 为完整 40 位 |
@@ -232,9 +232,9 @@ React (src/) ──invoke──> Rust 命令 (src-tauri/src/git/*) ──读─�
 - **Stash 选择不是稳定索引**：应用 / 弹出 / 删除必须校验 expectedOid，stash@{n} 变动后拒绝旧预览；不能只凭索引误操作另一条。
 - **文件历史路径属于对应提交**：--follow 的 rename 状态用 NUL 分隔解析，不用作者 / subject 可包含的文本哨兵；返回 filePath，查看历史 diff 使用该时期路径并从清单取得 oldPath。
 - **图标资源必须跨平台齐全**：即使 bundle 未显式引用，`generate_context!` 在非 Windows 构建也需要 PNG；`icons/` 同时保留 ICO / PNG / ICNS，并在 bundle 配置中引用。应用图标只改 `docs/icons/git-extensions.svg`，要重新生成并同步 `src-tauri/icons/`，不要只替换某一个尺寸。
-- **窗口启动请求必须可重复读取**：`get_window_bootstrap` 不能 `mem::take` 初始请求，否则 WebView 刷新（F5 / Ctrl+R / 前端重载）后拿不到动作，窗口停在「无法启动窗口」；`WindowSession` 分离 `initial` 与 `pending`，前端同时在捕获阶段拦截 F5 / Ctrl+R。轻量窗口隐藏创建，若前端页面加载失败会永远不显示，`show_after_timeout` 3 秒兜底 show，至少让用户看到错误页并可关闭。
-- **前端交互取舍见分册**：顶部栏 / 页签 / 分组 / 启动恢复 / 草稿隔离 / 设置白名单 / 高亮限量 / 读取去重等规则见 `ui-*` §5；窗口生命周期与 capabilities 仍以本节和后端代码为准。
-- **窄窗布局用容器查询，侧栏宽度不设上限**：提交图列与工具栏溢出规则见 `ui-workspace §5`；不要恢复固定 `min-width:500`。左侧导航、右侧检查器与变更文件面板按用户要求自由拖拽，已移除 160–360 / 180–720 / 300–720 夹取与 CSS 上限，不要恢复。历史布局见 `ui-workspace §3`。
+- **窗口启动请求必须可重复读取**：`get_window_bootstrap` 不能 `mem::take` 初始请求，否则 WebView 刷新（F5 / Ctrl+R）后拿不到动作，窗口停在「无法启动窗口」；`WindowSession` 分离 `initial` 与 `pending`，前端同时在捕获阶段拦截 F5 / Ctrl+R。轻量窗口隐藏创建，若前端页面加载失败会永远不显示，`show_after_timeout` 3 秒兜底 show，至少能看到错误页。
+- **前端交互取舍见分册**：顶部栏 / 页签 / 分组 / 启动恢复 / 草稿 / 读取去重等见 `ui-*` §5；窗口生命周期与 capabilities 以本节和后端代码为准。
+- **窄窗布局用容器查询，侧栏宽度不设上限**：提交图列与工具栏溢出规则见 `ui-workspace §5`；不要恢复固定 `min-width:500`。左侧导航、右侧检查器与变更文件面板可自由拖拽，已移除 160–360 / 180–720 / 300–720 夹取与 CSS 上限，不要恢复。历史布局见 `ui-workspace §3`。
 - **Explorer 文件/目录动作不同**：Commit/Pull/Push/Stash/View changes/Checkout 只在目录上下文，Difftool/Apply patch 只在文件上下文，View history 在文件、目录与目录背景中都显示（文件 `--follow`、目录按 pathspec），Rename 只在具体文件 / 目录（不进目录背景）；注册表菜单无法判断目录是否为有效 Git 仓库。**Windows 的 16 项上限作用于整棵级联菜单（Git Extensions 子菜单 + Others 及其子项合计），不是每层 16 项**；超出部分被系统静默丢弃。`validate_levels` 按目录 / 文件上下文分别统计并阻止保存，不自动迁移命令；一级项用 `GitExt.Top.*` 键紧跟 Git Extensions；二级分组为 Repository & sync / Branches & Repos / Files & history / Settings，Create new repository 与 Open repository 归在 Branches & Repos。成功同步后会清理 `GitExt.*` 命名空间里带所有权标记但不在 known 计划中的遗留键（旧开发版分组顺序会留下 `30.03.reset-file-changes` 之类重复项，既重复显示又占用 16 项容量）。Add files 的 Filter 是唯一按 Git pathspec 展开的写入口；`git stash push -u` 不能带 `--literal-pathspecs`，否则未跟踪文件不会被 stash。
 - **Explorer 目录作用域提交**：Commit 从资源管理器目录打开时只展示并提交该目录已暂存内容；`cli.rs::commit_ex_scoped` 用临时 index（HEAD + 目录 `--cached` 补丁）提交，真实 index 中其它目录的暂存改动不受影响，amend 也只替换目录内部分。临时 index 绕过 Git 对 merge / 冲突的拒绝，所以后端在非 Clean 状态显式报错。View changes / View history 把目录作为 pathspec。
 - **Repository 菜单的配置文件 / 维护动作只接受白名单**：`edit_repo_file` 只能打开 `.gitignore`、`.git/info/exclude`、`.gitattributes`、`.mailmap`、`.git/config`，不接受前端任意路径；`git_maintenance` 只接受 `gc` 与 `delete-index-lock`。删除 `index.lock` 前必须由 UI 二次确认，但仍无法排除外部 Git 进程竞态；不要把这里扩成通用命令执行入口。

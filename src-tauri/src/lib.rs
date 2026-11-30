@@ -30,6 +30,7 @@ pub fn run(launch_request: Option<launch::LaunchRequest>) {
         })
         .invoke_handler(tauri::generate_handler![
             git::commands::open_repo,
+            git::commands::check_repo_paths,
             git::commands::clone_repository,
             git::commands::clone_repository_with_progress,
             git::commands::list_remote_branches,

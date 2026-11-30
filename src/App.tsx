@@ -37,6 +37,7 @@ import {
 import type { RepositoryRecord } from "./repositoryRecords";
 import RepositorySearchDialog from "./components/RepositorySearchDialog";
 import RepoGroupsDialog from "./components/RepoGroupsDialog";
+import type { DirectoryChangeResult } from "./components/RepositoryDirectoryDialog";
 import CloneDialog from "./components/CloneDialog";
 import CreateRepositoryDialog from "./components/CreateRepositoryDialog";
 import CommandPalette from "./components/CommandPalette";
@@ -90,6 +91,8 @@ function AppShell({ initialLaunches = [] }: { initialLaunches?: LaunchRequest[] 
   const [opening, setOpening] = useState(false);
   const [notices, setNotices] = useState<Notice[]>([]);
   const [meta, setMeta] = useState<Record<string, SessionMeta>>({});
+  /** 应用探测到目录已不存在的打开仓库；页签据此显示感叹号。 */
+  const [missingPaths, setMissingPaths] = useState<Set<string>>(() => new Set());
   const [repoGroups, setRepoGroups] = useState<RepoGroupConfig>(loadRepoGroups);
   const [showGroupManager, setShowGroupManager] = useState(false);
   const [managerGroupId, setManagerGroupId] = useState<string | undefined>();
@@ -226,6 +229,43 @@ function AppShell({ initialLaunches = [] }: { initialLaunches?: LaunchRequest[] 
     if (TEST_REPO || !sessionRestored) return;
     saveOpenRepos(repos.map((repo) => repo.path));
   }, [repos, sessionRestored]);
+
+  // 打开页签的目录可能被移动或删除：定时 / 窗口重新可见时做一次轻量存在性探测，
+  // 只标失效，不自动关闭页签；用户可通过页签右键修改目录。
+  const openRepoPathsKey = repos.map((repo) => repo.path).join("\u0000");
+  useEffect(() => {
+    if (TEST_REPO) return;
+    const paths = reposRef.current.map((repo) => repo.path);
+    if (paths.length === 0) {
+      setMissingPaths((prev) => prev.size === 0 ? prev : new Set());
+      return;
+    }
+    let disposed = false;
+    let checking = false;
+    const check = async () => {
+      if (checking || document.visibilityState !== "visible") return;
+      checking = true;
+      try {
+        const statuses = await api.checkRepoPaths(paths);
+        if (disposed) return;
+        const next = new Set(statuses.filter((status) => !status.exists).map((status) => status.path));
+        setMissingPaths((prev) => next.size === prev.size && [...next].every((path) => prev.has(path)) ? prev : next);
+      } catch {
+        // 探测失败时保留上次结论，避免网络盘短暂不可用导致所有页签闪感叹号。
+      } finally { checking = false; }
+    };
+    void check();
+    const timer = window.setInterval(() => { void check(); }, 15000);
+    const visible = () => { if (document.visibilityState === "visible") void check(); };
+    document.addEventListener("visibilitychange", visible);
+    window.addEventListener("focus", visible);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", visible);
+      window.removeEventListener("focus", visible);
+    };
+  }, [openRepoPathsKey]);
 
   const notify = useCallback((repoPath: string, kind: Notice["kind"], message: string, details?: string, repoName?: string) => {
     const id = ++noticeId.current;
@@ -524,15 +564,16 @@ function AppShell({ initialLaunches = [] }: { initialLaunches?: LaunchRequest[] 
     });
   }, [repos]);
   // 当前范围与组内活动记忆决定回退；切换到空组不自动打开成员。
+  // activePath 为 null 是页签收起后「未聚焦」的明确状态，不能自动挑一个仓库回来。
   useEffect(() => {
-    if (restoring || (activePath && shownRepos.some((repo) => repo.path === activePath))) return;
+    if (restoring || activePath === null || shownRepos.some((repo) => repo.path === activePath)) return;
     const fallback = pickVisibleActive(repoGroups, repos, activePath);
     if (fallback !== activePath) {
       activePathRef.current = fallback;
       setActivePath(fallback);
       rememberActive(fallback);
     }
-  }, [activePath, repoGroups, repos, restoring]);
+  }, [activePath, repoGroups, repos, restoring, shownRepos]);
   useEffect(() => {
     if (!activePath || restoring || !shownRepos.some((repo) => repo.path === activePath)) return;
     setRepoGroups((prev) => rememberGroupActive(prev, activePath));
@@ -696,6 +737,103 @@ function AppShell({ initialLaunches = [] }: { initialLaunches?: LaunchRequest[] 
     }
   }, []);
 
+  const clearActive = useCallback(() => {
+    activePathRef.current = null;
+    setActivePath(null);
+    rememberActive(null);
+  }, []);
+
+  /**
+   * 修改打开页签的仓库目录：校验新目录后原位替换页签，并迁移归组、别名、持久记录与最近列表。
+   * `directory` 由组管理器输入框传入；为空时回退到系统目录选择（页签右键入口）。
+   * 目标路径已在列表 / 已打开时先确认合并；旧页签的未保存草稿需确认丢弃。
+   */
+  const relocateOpenRepo = useCallback(async (path: string, directory?: string): Promise<DirectoryChangeResult> => {
+    const busyMessage = "当前仓库有操作进行中，完成后才能修改目录";
+    if (recordActionRef.current || openingRef.current || closeActionRef.current || restoring) {
+      return { ok: false, error: "另一个仓库操作正在进行，请稍后重试" };
+    }
+    const current = reposRef.current.find((repo) => repo.path === path);
+    if (!current) return { ok: false };
+    const state = metaRef.current[path] ?? EMPTY_META;
+    if (state.busy || getRepoOperation(path)) {
+      notify(path, "info", busyMessage, undefined, current.name);
+      return { ok: false, error: busyMessage };
+    }
+    recordActionRef.current = true;
+    setRecordBusy(true);
+    try {
+      if (state.dirty && !await confirm({
+        title: "修改含未保存内容的仓库目录？",
+        body: "修改目录会关闭当前页签并以新目录重新打开，未保存的界面草稿将丢弃；不会删除磁盘文件。",
+        confirmLabel: "丢弃草稿并继续", danger: true,
+      })) return { ok: false };
+      const selected = directory?.trim() ? directory.trim() : await pickDirectory("选择新的 Git 仓库目录");
+      if (!selected) return { ok: false };
+      if (metaRef.current[path]?.busy || getRepoOperation(path)) {
+        notify(path, "info", busyMessage, undefined, current.name);
+        return { ok: false, error: busyMessage };
+      }
+      const info = await api.openRepo(selected);
+      if (info.path === path) {
+        notify(path, "info", "新目录与原仓库路径相同，未做修改", undefined, current.name);
+        return { ok: true };
+      }
+      const targetOpen = reposRef.current.some((repo) => repo.path === info.path);
+      const targetRecorded = recordsRef.current.some((record) => record.path === info.path);
+      if (targetOpen || targetRecorded) {
+        const ok = await confirm({
+          title: targetOpen ? "合并到已打开的仓库？" : "合并到列表中的已有仓库？",
+          body: "目标目录已在应用中。保留目标仓库的归属与别名，移除旧路径条目；不会删除磁盘文件。",
+          confirmLabel: "合并条目",
+        });
+        if (!ok) return { ok: false };
+      }
+      const wasActive = activePathRef.current === path;
+      const nextRecords = relocateRepositoryRecord(recordsRef.current, path, info);
+      recordsRef.current = nextRecords;
+      setRecords(nextRecords);
+      const nextGroups = relocateRepoConfig(groupsRef.current, path, info.path, targetOpen || targetRecorded);
+      groupsRef.current = nextGroups;
+      setRepoGroups(nextGroups);
+      setRecordErrors((prev) => { const errors = { ...prev }; delete errors[path]; delete errors[info.path]; return errors; });
+      setRecent((prev) => {
+        const nextRecent = sanitizeRecentRepos(prev.map((item) => item === path ? info.path : item));
+        try { if (!TEST_REPO) localStorage.setItem(RECENT_REPOS_KEY, JSON.stringify(nextRecent)); } catch { /* 当前会话继续使用 */ }
+        return nextRecent;
+      });
+      setMeta((prev) => {
+        if (!Object.hasOwn(prev, path)) return prev;
+        const next = { ...prev };
+        delete next[path];
+        return next;
+      });
+      setMountedPaths((prev) => [...new Set(prev.map((item) => item === path ? info.path : item))]);
+      const nextRepos = targetOpen
+        ? reposRef.current.filter((repo) => repo.path !== path)
+        : reposRef.current.map((repo) => repo.path === path ? info : repo);
+      reposRef.current = nextRepos;
+      setRepos(nextRepos);
+      setMissingPaths((prev) => {
+        if (!prev.has(path) && !prev.has(info.path)) return prev;
+        const next = new Set(prev);
+        next.delete(path);
+        next.delete(info.path);
+        return next;
+      });
+      if (wasActive) activateRepo(info.path, true);
+      notify(info.path, "success", targetOpen ? "已合并到目标仓库" : "已修改仓库目录", info.path, current.name);
+      return { ok: true };
+    } catch (error) {
+      const details = String(error);
+      notify(path, "error", "无法修改仓库目录", details, current.name);
+      return { ok: false, error: details };
+    } finally {
+      recordActionRef.current = false;
+      setRecordBusy(false);
+    }
+  }, [activateRepo, confirm, notify, restoring]);
+
   const openRecorded = useCallback(async (path: string): Promise<boolean> => {
     if (reposRef.current.some((repo) => repo.path === path)) {
       activateRepo(path, true);
@@ -778,22 +916,29 @@ function AppShell({ initialLaunches = [] }: { initialLaunches?: LaunchRequest[] 
     } finally { recordActionRef.current = false; closeActionRef.current = false; setRecordBusy(false); }
   }, [confirm, discardSessions, notify, restoring]);
 
-  const relocateRecorded = useCallback(async (path: string) => {
-    if (recordActionRef.current || openingRef.current || closeActionRef.current || restoring) return;
+  const relocateRecorded = useCallback(async (path: string, directory?: string): Promise<DirectoryChangeResult> => {
+    if (recordActionRef.current || openingRef.current || closeActionRef.current || restoring) {
+      return { ok: false, error: "另一个仓库操作正在进行，请稍后重试" };
+    }
     if (reposRef.current.some((repo) => repo.path === path)) {
-      notify(path, "info", "请先关闭仓库页签，再重新定位目录");
-      return;
+      const message = "请先关闭仓库页签，再修改目录";
+      notify(path, "info", message);
+      return { ok: false, error: message };
     }
     recordActionRef.current = true;
     setRecordBusy(true);
     try {
-      const selected = await pickDirectory("重新定位 Git 仓库目录");
-      if (!selected) return;
+      const selected = directory?.trim() ? directory.trim() : await pickDirectory("设置 Git 仓库目录");
+      if (!selected) return { ok: false };
       const info = await api.openRepo(selected);
+      if (info.path === path) {
+        notify(path, "info", "目录未变化", undefined, info.name);
+        return { ok: true };
+      }
       const targetRecorded = recordsRef.current.some((record) => record.path === info.path);
-      if (info.path !== path && targetRecorded) {
+      if (targetRecorded) {
         const ok = await confirm({ title: "合并到列表中的已有仓库？", body: "目标目录已在列表中。保留目标仓库的归属与别名，移除旧路径条目；不会删除磁盘文件。", confirmLabel: "合并条目" });
-        if (!ok) return;
+        if (!ok) return { ok: false };
       }
       const next = relocateRepositoryRecord(recordsRef.current, path, info);
       recordsRef.current = next;
@@ -807,11 +952,22 @@ function AppShell({ initialLaunches = [] }: { initialLaunches?: LaunchRequest[] 
         try { if (!TEST_REPO) localStorage.setItem(RECENT_REPOS_KEY, JSON.stringify(nextRecent)); } catch { /* 当前会话继续 */ }
         return nextRecent;
       });
+      notify(info.path, "success", "已设置仓库目录", info.path, info.name);
+      return { ok: true };
     } catch (error) {
-      setRecordErrors((prev) => ({ ...prev, [path]: String(error) }));
-      notify(path, "error", "无法重新定位仓库", String(error));
+      const details = String(error);
+      setRecordErrors((prev) => ({ ...prev, [path]: details }));
+      notify(path, "error", "无法设置仓库目录", details);
+      return { ok: false, error: details };
     } finally { recordActionRef.current = false; setRecordBusy(false); }
   }, [confirm, notify, restoring]);
+
+  /** 组管理器「设置目录…」：打开页签走原位重绑定，未打开记录走记录迁移。 */
+  const setRepoDirectory = useCallback(async (path: string, directory: string): Promise<DirectoryChangeResult> => (
+    reposRef.current.some((repo) => repo.path === path)
+      ? relocateOpenRepo(path, directory)
+      : relocateRecorded(path, directory)
+  ), [relocateOpenRepo, relocateRecorded]);
 
   const manageGroups = useCallback((groupId?: string) => {
     setManagerGroupId(groupId);
@@ -946,8 +1102,10 @@ function AppShell({ initialLaunches = [] }: { initialLaunches?: LaunchRequest[] 
         repos={shownRepos}
         activePath={activePath}
         meta={meta}
+        missingPaths={missingPaths}
         repoGroups={repoGroups}
         onActivate={activateRepo}
+        onClearActive={clearActive}
         onClose={(path) => void closeRepo(path)}
         onCloseOthers={(path) => closeOthers(path)}
         onOpen={() => beginOpen()}
@@ -958,6 +1116,7 @@ function AppShell({ initialLaunches = [] }: { initialLaunches?: LaunchRequest[] 
         onSettings={() => setShowSettings(true)}
         onCopyPath={(path) => { void navigator.clipboard?.writeText(path).then(() => notify(path, "success", "已复制仓库路径")); }}
         onReveal={(path) => { void api.revealPath(path).catch((e) => notify(path, "error", "无法打开文件管理器", String(e))); }}
+        onRelocate={(path) => { void relocateOpenRepo(path); }}
         onReorderRepo={reorderRepos}
         onReorderGroupRepos={reorderGroupRepos}
         onReorderGroups={reorderVisibleGroups}
@@ -995,6 +1154,11 @@ function AppShell({ initialLaunches = [] }: { initialLaunches?: LaunchRequest[] 
         <h1>正在恢复上次打开的仓库…</h1>
         <p>仅加载当前活动页签，其余页签切换时再读取数据。</p>
       </div>}
+      {!restoring && activePath === null && shownRepos.length > 0 && <div className="welcome-screen">
+        <Icon name="repository" size={42} />
+        <h1>未聚焦仓库</h1>
+        <p>没有可聚焦的仓库页签。展开已收起的分组，或点击一个页签继续。</p>
+      </div>}
       {!restoring && shownRepos.length === 0 && repoGroups.view.kind !== "all-open" && <div className="welcome-screen">
         <Icon name="group" size={42} />
         <h1>{repoGroups.view.kind === "none" ? "未选择仓库分组" : "当前分组里还没有打开的仓库"}</h1>
@@ -1025,10 +1189,10 @@ function AppShell({ initialLaunches = [] }: { initialLaunches?: LaunchRequest[] 
         activePath={activePath} meta={meta} errors={recordErrors} busy={opening || recordBusy || restoring}
         groupNavMode={settings.groupNavMode}
         initialGroupId={managerGroupId} onChange={updateRepoGroups} onClose={() => setShowGroupManager(false)}
-        onOpen={openRecorded} onAdd={addRecorded} onCloseRepos={closeRepos} onRemove={removeRecorded} onRelocate={relocateRecorded} />}
+        onOpen={openRecorded} onAdd={addRecorded} onCloseRepos={closeRepos} onRemove={removeRecorded} onSetDirectory={setRepoDirectory} />}
       {showRepositorySearch && <RepositorySearchDialog config={repoGroups} records={records} repos={repos}
         activePath={activePath} errors={recordErrors} busy={opening || recordBusy || restoring}
-        onClose={() => setShowRepositorySearch(false)} onOpen={openRecorded} onRemove={removeRecorded} onRelocate={relocateRecorded} />}
+        onClose={() => setShowRepositorySearch(false)} onOpen={openRecorded} onRemove={removeRecorded} onRelocate={async (path) => { await relocateRecorded(path); }} />}
       {showOpen && <Dialog title="打开 Git 仓库" onClose={closeOpenDialog} busy={opening} footer={<>
         <button disabled={opening} onClick={closeOpenDialog}>取消</button>
         <button className="primary" disabled={opening || !openPath.trim()} onClick={() => openFromDialog()}>{opening ? "打开中…" : "打开"}</button>

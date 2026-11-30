@@ -105,6 +105,28 @@ pub fn open_repo(path: String) -> GitResult<RepoInfo> {
     repo_info(&repo)
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoPathStatus {
+    pub path: String,
+    pub exists: bool,
+}
+
+/// 轻量目录存在性探测：只 stat 路径，不打开 Git 仓库。
+/// 页签据此在目录被移动 / 删除后显示失效标记；权限或网络错误同样按不可用处理。
+pub fn check_repo_paths(paths: Vec<String>) -> Vec<RepoPathStatus> {
+    paths
+        .into_iter()
+        .map(|path| RepoPathStatus {
+            exists: !path.trim().is_empty()
+                && std::fs::metadata(&path)
+                    .map(|metadata| metadata.is_dir())
+                    .unwrap_or(false),
+            path,
+        })
+        .collect()
+}
+
 fn repo_info(repo: &git2::Repository) -> GitResult<RepoInfo> {
     let workdir = repo
         .workdir()
@@ -386,4 +408,33 @@ pub fn get_branch_delete_status(
         }
     }
     Ok(statuses)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_repo_paths;
+
+    #[test]
+    fn path_check_accepts_only_existing_directories() {
+        let root = std::env::temp_dir().join(format!("ge-repo-paths-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir(&root).unwrap();
+        let file = root.join("file.txt");
+        std::fs::write(&file, b"x").unwrap();
+        let missing = root.join("missing");
+        let statuses = check_repo_paths(vec![
+            root.to_string_lossy().into_owned(),
+            file.to_string_lossy().into_owned(),
+            missing.to_string_lossy().into_owned(),
+            "   ".into(),
+        ]);
+        assert_eq!(
+            statuses
+                .iter()
+                .map(|status| status.exists)
+                .collect::<Vec<_>>(),
+            vec![true, false, false, false]
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

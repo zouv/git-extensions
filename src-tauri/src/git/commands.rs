@@ -722,6 +722,14 @@ pub async fn open_repo(path: String) -> GitResult<super::repo::RepoInfo> {
     super::operations::run_read(move || super::repo::open_repo(path)).await
 }
 
+/// 仅探测打开页签的目录是否存在；不打开仓库，避免定时检查占用读取令牌或网络盘 discover。
+#[tauri::command]
+pub async fn check_repo_paths(paths: Vec<String>) -> Vec<super::repo::RepoPathStatus> {
+    run_blocking(move || Ok::<_, crate::error::GitError>(super::repo::check_repo_paths(paths)))
+        .await
+        .unwrap_or_default()
+}
+
 #[tauri::command]
 pub async fn get_branches(path: String) -> GitResult<Vec<super::repo::BranchInfo>> {
     super::operations::run_read(move || super::repo::get_branches(path)).await
