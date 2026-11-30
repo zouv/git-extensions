@@ -1,4 +1,5 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import type { Dispatch, SetStateAction } from "react";
 import { api, nextLogRequestId, onLogBatch } from "./api";
 import { hasSessionDrafts } from "./viewState";
 import { decideBranchDeletion, planBranchFolderDelete } from "./branchDelete";
@@ -6,8 +7,8 @@ import { localFolderDeleteConfirm, remoteFolderDeleteConfirm, singleBranchDelete
 import { useRepoBusy } from "./useRepoBusy";
 import { getRepoOperation } from "./repoOperations";
 import type { AheadBehind, BranchInfo, CommitDetail, ContainedInfo, FileDiff, ConflictDraft, RebaseDraft, OperationState, RepoFileTarget, GitMaintenanceAction, RepoInfo, Revision, StatusSnapshot, SubmoduleInfo, TagInfo, WorktreeInfo, WorkspaceLaunchAction, WorkspaceLaunchRequest } from "./types";
-import type { AppSettings, GridDisplayOptions } from "./settings";
-import { loadLayout, resetLayout, saveLayout } from "./settings";
+import type { AppSettings, GridDisplayOptions, UILayout } from "./settings";
+import { resetLayout } from "./settings";
 import { getDiffPanelHeight, setDiffPrefs, subscribeDiffPrefs, updateDiffPrefs } from "./diffPrefs";
 import type { SessionMeta } from "./components/RepositoryTabs";
 import Toolbar from "./components/Toolbar";
@@ -62,6 +63,9 @@ interface Props {
   repo: RepoInfo;
   active: boolean;
   settings: AppSettings;
+  /** 主界面布局全仓库共用；由 App 持有，切换仓库时不会跳动。 */
+  layout: UILayout;
+  setLayout: Dispatch<SetStateAction<UILayout>>;
   onSettings: () => void;
   onNotify: (kind: NoticeKind, message: string, details?: string) => void;
   onMeta: (meta: SessionMeta) => void;
@@ -72,7 +76,7 @@ interface Props {
 }
 
 export default function RepoWorkspace(props: Props) {
-  const { repo, active, settings } = props;
+  const { repo, active, settings, layout, setLayout } = props;
   const [repoInfo, setRepoInfo] = useState(repo);
   const [revisions, setRevisions] = useState<Revision[]>([]);
   const [logLoading, setLogLoading] = useState(true);
@@ -95,7 +99,6 @@ export default function RepoWorkspace(props: Props) {
   const [task, setTask] = useState<Task>(null);
   const [compareBase, setCompareBase] = useState<string | null>(null);
   const [selectedCommitFile, setSelectedCommitFile] = useState<FileDiff | null>(null);
-  const [layout, setLayout] = useState(() => loadLayout(repo.path, settings));
   // 底部 Diff 面板高度在仓库间共享，切换页签时不会跳动。
   const historyDiffHeight = useSyncExternalStore(subscribeDiffPrefs, getDiffPanelHeight, getDiffPanelHeight);
   const [leftRef, setLeftRef] = useState<string | null>(null);
@@ -172,11 +175,10 @@ export default function RepoWorkspace(props: Props) {
   selectedOidsRef.current = selectedOids;
   selectedCommitFileRef.current = selectedCommitFile;
 
-  useEffect(() => { if (!(import.meta.env.DEV && import.meta.env.VITE_TEST_REPO)) saveLayout(repo.path, layout); }, [layout, repo.path]);
   const resetWorkspaceLayout = useCallback(() => {
-    setLayout(resetLayout(repo.path, settings));
+    setLayout(resetLayout(settings));
     setDiffPrefs({ height: 320 });
-  }, [repo.path, settings]);
+  }, [setLayout, settings]);
   useEffect(() => metaRef.current({
     busy,
     dirty: hasSessionDrafts(commitDirty || conflictDirty || rebaseDirty, conflictDrafts.current.size, rebaseDrafts.current.size),
@@ -1184,7 +1186,7 @@ export default function RepoWorkspace(props: Props) {
       {showCommandLog && <CommandLogDialog repoPath={repo.path} onClose={() => setShowCommandLog(false)} />}
       {showStatistics && <StatisticsDialog repoPath={repo.path} branches={branches} tags={tags} onClose={() => setShowStatistics(false)} />}
       {showSearch && <SearchDialog repoPath={repo.path} onClose={() => setShowSearch(false)} onSelectCommit={(oid) => { setTask(null); setWorkspace("history"); selectRevision(oid); setLayout((prev) => ({ ...prev, showInspector: true })); }} onOpenFileAtLine={(file) => { setFileAction({ action: "blame", file: { path: file, oldPath: null, status: "modified", isBinary: false, truncated: false, patch: "" } }); }} />}
-      {showRepoInfo && <RepositorySettingsDialog repo={repoInfo} onClose={() => setShowRepoInfo(false)} setMessage={setMessage} />}
+      {showRepoInfo && <RepositorySettingsDialog repo={repoInfo} onClose={() => setShowRepoInfo(false)} onChanged={refreshAll} setMessage={setMessage} />}
       {showStash && <StashDialog repoPath={repo.path} onClose={() => setShowStash(false)} onChanged={refreshAll} setMessage={setMessage} />}
       {showTags && <TagDialog repoPath={repo.path} initialTarget={tagTarget} onClose={() => setShowTags(false)} onChanged={refreshAll} setMessage={setMessage} />}
       {showSubmodules && <SubmoduleDialog repoPath={repo.path} onClose={() => setShowSubmodules(false)} onChanged={refreshAll} setMessage={setMessage} />}

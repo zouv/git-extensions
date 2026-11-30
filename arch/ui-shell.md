@@ -14,8 +14,9 @@
 | `src/main.tsx` | 窗口 bootstrap；主窗口挂 App，Explorer 窗口挂 ConfirmProvider + ExplorerWindow | 改窗口入口 |
 | `src/components/TitleBar.tsx` | 同行顶部：应用菜单 / 组入口 / 页签 / 查找与窗口控制；按 `groupNavMode` 决定显示 Pin 栏或页签内分组图标 | 改顶部导航 / 窗口行为 |
 | `src/components/RepositoryGroupNav.tsx` | 组入口与多选菜单；`pin` 模式额外渲染 Pin 彩色缩写图标栏，支持拖动排序并与组顺序同步 | 改分组菜单 / Pin 栏 |
-| `src/components/RepositoryTabs.tsx` | `tab` 模式按组渲染「组图标 + 该组页签」并可收起 / 展开、拖动分组、组内拖动页签；`pin` 模式平铺页签；页签关闭 / 键盘 / 溢出列表 / 激活滚入；右键移动分组 / 别名 | 改页签与分组绘制 |
-| `src/components/RepoAvatar.tsx` | 仓库页签字母徽标：显示名缩写 + 路径稳定色 + 自动对比文字 | 改页签图标外观 |
+| `src/components/RepositoryTabs.tsx` | `tab` 模式按组渲染「组图标 + 该组页签」并可收起 / 展开（状态持久化）、拖动分组、组内拖动页签；`pin` 模式平铺页签；页签关闭 / 键盘 / 溢出列表 / 激活滚入；右键移动分组 / 别名 | 改页签与分组绘制 |
+| `src/tabGroupState.ts` | Tab 模式分组收起状态：`loadCollapsedTabGroups` / `saveCollapsedTabGroups`，单一 localStorage 键、去重与上限校验 | 改分组收起持久化 |
+| `src/components/RepoAvatar.tsx` | 仓库页签字母徽标：显示名缩写 + 路径稳定色 + 底色提亮圆形外环 + 自动对比文字；分组图标保持圆角方形 | 改页签图标外观 |
 | `src/repoIdentity.ts` | 仓库缩写、路径稳定色、文字对比色、同名页签父目录后缀；纯函数无副作用 | 改页签图标识别规则 |
 | `src/components/RepoGroupsDialog.tsx` / `GroupAvatar.tsx` / `GroupColorPanel.tsx` | 左组选右记录的组管理器：CRUD / 固定 / 56 色色板面板 / 别名 / 多选归组 / 安全关闭移除 / 分组拖拽排序 / 自定义图标文字 | 改分类整理 |
 | `src/components/RepositoryRecordList.tsx` / `RepositorySearchDialog.tsx` | 管理与查找共用记录行、roving 键盘、本地搜索、按需打开与失败定位入口 | 改仓库查找 / 记录列表 |
@@ -50,7 +51,7 @@
 
 - `AppSettings.groupNavMode` 为全局设置，默认 `"tab"`；缺失 / 非法值由 `loadSettings` 回退为 `"tab"`，设置弹窗「界面」可切换为 `"pin"`。
 - **`tab` 模式**：`RepositoryTabs` 用 `visibleGroupIds(config, repos)` 按 `groups` 顺序渲染分组段；每段先渲染组图标按钮（`GroupAvatar`），再渲染该组页签。
-  - 点击组图标切换本地 `collapsedGroups`，只收起 / 展开该组页签，不改变 `RepoGroupConfig.view`；活动仓库所在组在外部激活时自动展开，用户主动收起活动组时不会自动弹回。
+  - 点击组图标切换 `collapsedGroups`，只收起 / 展开该组页签，不改变 `RepoGroupConfig.view`；活动仓库所在组在外部激活时自动展开，用户主动收起活动组时不会自动弹回。启动恢复期间的活动分组不自动展开，保留上次保存的收起状态。
   - 组图标可拖拽排序：`updateGroupInsertion` 用组段矩形计算插入点，提交时 `movePath(groupIds, ...)` → `App.reorderVisibleGroups` → `reorderGroupSlots`；只重排可见组槽位，隐藏组保持原位。
   - 页签拖拽只计算同组页签的插入点；提交时 `movePath(groupPaths, ...)` → `App.reorderGroupRepos` → `replaceFiltered` 只替换该组槽位。
   - 键盘导航只遍历展开组的页签；溢出菜单选中收起组页签时先展开再激活。
@@ -59,7 +60,7 @@
 - 页签的加载 / 操作中 spinner 占用固定的 18px 仓库徽标槽位，不能追加在名称末尾，否则状态切换会拉宽页签并跳动。
 - 页签图标使用仓库字母徽标（`RepoAvatar`）：缩写取显示名（别名优先），底色由规范化仓库路径哈希到 12 个固定低饱和色，文字按亮度自动取白 / 深色；同名仓库在显示名后追加父目录后缀，悬停标题补充分支。
 - 两种模式共用 Chrome 风格页签样式：活动页签顶部圆角 + 组色描边；`tab` 模式展开时高亮线贯穿组图标与页签底部（收起时隐藏），并有分组段的组色底纹；`pin` 模式使用页签底部高亮线。
-- 收起状态是 `RepositoryTabs` 的会话内 state，不写入 `RepoGroupConfig`；重启后全部展开。
+- 收起状态存在 `tabGroupState.ts` 的 `git-extensions.tabGroupCollapsed.v1`，不写入 `RepoGroupConfig`；重启后恢复，分组被删除时自动清理无效 id。启动恢复期间不自动展开活动分组。
 
 ### 启动恢复与按需挂载
 

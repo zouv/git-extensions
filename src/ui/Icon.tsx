@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
 
 export type IconName =
-  | "branch" | "changes" | "check" | "chevron-down" | "chevron-right" | "close" | "commands" | "compare"
-  | "conflict" | "copy" | "edit" | "external" | "fetch" | "file" | "folder"
-  | "group" | "history" | "maximize" | "menu" | "minimize" | "more" | "navigate"
+  | "branch" | "changes" | "check" | "chevron-down" | "chevron-up" | "chevron-right" | "chevrons-down" | "chevrons-up"
+  | "close" | "commands" | "compare"
+  | "conflict" | "copy" | "edit" | "external" | "fetch" | "file" | "folder" | "folder-open" | "folder-tree"
+  | "grid" | "group" | "history" | "list" | "maximize" | "menu" | "minimize" | "more" | "navigate"
   | "panel" | "pin" | "plus" | "pull" | "push" | "refresh" | "repository" | "restore"
   | "search" | "settings" | "stash" | "tag" | "trash" | "view" | "warning"
   | "inline" | "split" | "full-context" | "collapse" | "wrap"
@@ -14,7 +15,10 @@ const paths: Record<IconName, ReactNode> = {
   changes: <><path d="M4 5h16M4 12h16M4 19h16"/><path d="m8 3-2 2 2 2m8 3-2 2 2 2m-8 3-2 2 2 2"/></>,
   check: <path d="m5 12 4 4L19 6"/>,
   "chevron-down": <path d="m7 9 5 5 5-5"/>,
+  "chevron-up": <path d="m7 15 5-5 5 5"/>,
   "chevron-right": <path d="m9 7 5 5-5 5"/>,
+  "chevrons-down": <><path d="m6 5 6 6 6-6"/><path d="m6 12 6 6 6-6"/></>,
+  "chevrons-up": <><path d="m6 19 6-6 6 6"/><path d="m6 12 6-6 6 6"/></>,
   close: <path d="m6 6 12 12M18 6 6 18"/>,
   commands: <><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></>,
   compare: <><path d="M7 4v16M17 4v16M3 8l4-4 4 4m2 8 4 4 4-4"/></>,
@@ -25,8 +29,12 @@ const paths: Record<IconName, ReactNode> = {
   fetch: <><path d="M12 3v12m-4-4 4 4 4-4"/><path d="M5 17v3h14v-3M5 3h14"/></>,
   file: <><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h5"/></>,
   folder: <path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>,
+  "folder-open": <><path d="M3 7a2 2 0 0 1 2-2h5l2 3h5a2 2 0 0 1 2 2v1H3z"/><path d="m3 11 2 8h14l2-8z"/></>,
+  "folder-tree": <><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v2a2 2 0 0 1-2 2H6a2 2 0 0 0-2 2v2M14 12h4a2 2 0 0 1 2 2v2"/></>,
+  grid: <><rect x="4" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.2"/></>,
   group: <><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></>,
   history: <><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2M3 5v4h4"/></>,
+  list: <><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/></>,
   menu: <path d="M4 6h16M4 12h16M4 18h16"/>,
   maximize: <rect x="5" y="5" width="14" height="14" rx="1"/>,
   minimize: <path d="M5 12h14"/>,

@@ -8,6 +8,7 @@ import { DEFAULT_GROUP_ID, displayRepoName, groupById, groupForRepo, visibleGrou
 import type { RepoGroup, RepoGroupConfig } from "../repoGroups";
 import type { GroupNavMode } from "../settings";
 import { insertionIndex, movePath } from "../tabOrder";
+import { loadCollapsedTabGroups, saveCollapsedTabGroups } from "../tabGroupState";
 import { disambiguateLabels } from "../repoIdentity";
 import type { IconName } from "../ui/Icon";
 import Icon from "../ui/Icon";
@@ -26,6 +27,8 @@ interface Props {
   repoGroups: RepoGroupConfig;
   /** tab：分组图标显示在页签内；pin：显示独立的 Pin 图标栏。 */
   groupNavMode: GroupNavMode;
+  /** 启动恢复期间不自动展开活动分组，保留上次持久化的收起状态。 */
+  restoring: boolean;
   onSetAlias: (path: string, alias: string) => void;
   onSetGroup: (path: string, groupId: string) => void;
   onActivate: (path: string) => void;
@@ -77,7 +80,7 @@ export default function RepositoryTabs(props: Props) {
   const [insertion, setInsertion] = useState<Insertion | null>(null);
   const [groupDragId, setGroupDragId] = useState<string | null>(null);
   const [groupInsertion, setGroupInsertion] = useState<Insertion | null>(null);
-  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set(loadCollapsedTabGroups()));
   const [status, setStatus] = useState("");
   const [aliasTarget, setAliasTarget] = useState<RepoInfo | null>(null);
   const [aliasValue, setAliasValue] = useState("");
@@ -108,11 +111,28 @@ export default function RepositoryTabs(props: Props) {
     [collapsedGroups, props.repoGroups, props.repos, tabMode],
   );
   const activeGroupId = props.activePath ? groupForRepo(props.repoGroups, props.activePath) : null;
+  /** 启动恢复带来的首个活动分组不应覆盖已保存的收起状态。 */
+  const initialActiveGroupSeen = useRef(false);
+
+  // 收起 / 展开状态按分组 id 持久化；分组被删除时清理残留 id。
+  useEffect(() => { saveCollapsedTabGroups(collapsedGroups); }, [collapsedGroups]);
+  useEffect(() => {
+    const known = new Set(props.repoGroups.groups.map((group) => group.id));
+    setCollapsedGroups((prev) => {
+      const next = new Set([...prev].filter((id) => known.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [props.repoGroups.groups]);
 
   // 激活的仓库来自其它入口（Alt+数字 / 溢出菜单 / Ctrl+数字）时，自动展开其所在分组；
   // 用户主动收起活动分组时 activeGroupId 不变，不会被这里重新展开。
+  // 启动恢复产生的首个活动分组跳过展开，保留上次保存的收起状态。
   useEffect(() => {
     if (!tabMode || !activeGroupId) return;
+    if (!initialActiveGroupSeen.current) {
+      initialActiveGroupSeen.current = true;
+      return;
+    }
     setCollapsedGroups((prev) => {
       if (!prev.has(activeGroupId)) return prev;
       const next = new Set(prev);
@@ -120,6 +140,12 @@ export default function RepositoryTabs(props: Props) {
       return next;
     });
   }, [activeGroupId, tabMode]);
+
+  // 恢复结束仍没有活动仓库时，后续首个激活来自用户打开仓库，按正常逻辑展开其分组。
+  useEffect(() => {
+    if (props.restoring || activeGroupId) return;
+    initialActiveGroupSeen.current = true;
+  }, [props.restoring, activeGroupId]);
 
   // 仅对页签滚动容器调整横向偏移；捕获/排序期间不与边缘滚动争抢。
   const revealActive = useCallback(() => {

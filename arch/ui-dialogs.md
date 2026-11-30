@@ -22,10 +22,11 @@
 | `src/ui/SplitHandle.tsx` / `Icon.tsx` | 可拖拽分栏与本地 SVG 图标 | 改共享交互原语 |
 | `src/dialogState.ts` | 弹窗草稿登记，供窗口关闭守卫汇总 | 新增带未保存输入的弹窗 |
 | `src/nativeDialog.ts` | `@tauri-apps/plugin-dialog` 的原生目录 / 文件选择封装 | 改打开、克隆、新建、补丁路径选择 |
-| `src/settings.ts` | 行为设置、按仓库布局与 View 显示选项（`GridDisplayOptions`）、`groupNavMode`；localStorage 白名单 | 改设置存储 / 默认值 |
+| `src/settings.ts` | 行为设置、全局主界面布局与 View 显示选项（`GridDisplayOptions`）、`groupNavMode`；localStorage 白名单 | 改设置存储 / 默认值 |
 | `src/explorerMenu.ts` | 资源管理器右键菜单配置与预览纯函数 | 改系统集成菜单 |
 | `src/components/SettingsDialog.tsx` | 行为设置、分类键盘导航、未保存修改保护、快捷键帮助；可拖拽边框调整并记住尺寸；「应用」生效但不关闭面板、点击遮罩不关闭 | 改设置交互 |
-| `src/components/RepositorySettingsDialog.tsx` | Repository 菜单的仓库设置弹窗；内容与 `explorer/RepositorySettingsWindow.tsx` 共用 | 改仓库设置展示 |
+| `src/components/RepositorySettingsDialog.tsx` | Repository 菜单的仓库设置弹窗；内容与 `explorer/RepositorySettingsWindow.tsx` 共用，可查看仓库 / 上游 / 远程并修改 origin Fetch URL | 改仓库设置展示 / origin 编辑 |
+| `src/components/OperationProgress.tsx` / `src/remoteProgress.ts` / `src/progressFormat.ts` | 弹窗共用执行进度：operationId 过滤的 `remote-progress` 订阅、百分比行归并、进度条 / Git 命令 / 输出展示；Pull / Push / 提交弹窗复用 | 改弹窗进度展示 |
 | `src/components/{Branch,Merge,Pull,Remotes,Worktree,CommandLog,Search,Stash,Tag,Submodule,CheckoutRevision,DiffTool,ApplyPatch,AddFiles,Clone,CreateRepository,Push,Reset,Recovery,Blame,BlameView,FileHistory,TrackedFile}Dialog.tsx` | 各类任务弹窗 / 共用视图；表单弹窗使用 dirty 关闭守卫，错误内联并保留 Git 原始输出 | 改对应工作流 |
 | `src/cloneProgress.ts` | 克隆进度输出解析与归并：`parseCloneProgress`、`appendCloneLogLine`（连续同阶段进度只保留最新一行、400 行上限） | 改克隆进度展示 |
 | `src/explorer/` | 单任务窗口 Host、Commit / Pull / History 轻量界面与原生关闭保护 | 改 Explorer 轻量工作流 |
@@ -39,7 +40,7 @@
 | 全局命令 / 命令面板 | `commands.ts` 的 `registerCommands` / `useCommands`；`App.tsx` 全局命令 effect；`RepoWorkspace.tsx` 活动仓库命令 effect；`CommandPalette.tsx` | `Ctrl+K`；仓库命令只在 `active` 时注册 |
 | 弹窗焦点 / 关闭保护 | `ui/Dialog.tsx` 的 `initialTarget`、`requestClose`、layer effect；`ui/useDirtyClose.ts`；`dialogState.ts` | 焦点 effect 只挂载一次；Esc / 遮罩 / 按钮统一走 dirty 守卫 |
 | 右键菜单 / 多选菜单 | `ui/ContextMenu.tsx`；`RepositoryGroupNav.tsx` 的 `menuItems` / `groupItems` | 组勾选保持打开；子项读取最新配置，Esc 只关闭栈顶 |
-| 设置 / 布局 | `settings.ts` 的 `loadSettings` / `loadLayout`；`SettingsDialog.tsx`；`ui/dialogSize.ts` | 行为全局、布局按仓库；dirty 关闭确认；设置弹窗尺寸独立保存；`groupNavMode` 默认 `tab` |
+| 设置 / 布局 | `settings.ts` 的 `loadSettings` / `loadLayout`；`SettingsDialog.tsx`；`ui/dialogSize.ts` | 行为与主界面布局全局共用（`UILayout` 由 App 持有），折叠状态按仓库；dirty 关闭确认；设置弹窗尺寸独立保存；`groupNavMode` 默认 `tab` |
 | 原生目录 / 文件选择 | `nativeDialog.ts` 的 `pickDirectory` / `pickFile` | Tauri dialog 插件；权限 `dialog:allow-open` |
 | 轻量窗口尺寸 | `explorerWindowState.ts` 的 `restoreExplorerWindowSize` / `watchExplorerWindowSize`；`main.tsx` | 按 action 存独立 localStorage 键；窗口创建后先恢复尺寸再 show |
 | 快捷键说明 | `commands.ts::SHORTCUT_HELP` | 新增快捷键时同步帮助 |

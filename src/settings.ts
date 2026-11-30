@@ -27,6 +27,7 @@ export interface GridDisplayOptions {
   relativeDate: boolean;
 }
 
+/** 主界面布局；所有仓库共用一份，由 App 持有并传入各个 RepoWorkspace。 */
 export interface UILayout extends GridDisplayOptions {
   leftWidth: number;
   inspectorSize: number;
@@ -69,7 +70,10 @@ export const DEFAULT_LAYOUT: UILayout = {
 };
 
 const SETTINGS_KEY = "git-extensions.settings";
-const LAYOUT_PREFIX = "git-extensions.layout.v2:";
+/** 主界面布局所有仓库共用一份，切换仓库时左右侧栏与分割条不会跳动。 */
+export const LAYOUT_KEY = "git-extensions.layout.v3";
+/** v0.17 及以前按仓库保存的布局键；首次读取时迁移其中一份作为全局初始值。 */
+const LEGACY_LAYOUT_PREFIX = "git-extensions.layout.v2:";
 const POLL_INTERVALS = [3, 5, 10, 30, 60];
 const LOG_LIMITS = [10_000, 50_000, 100_000, 200_000];
 
@@ -109,41 +113,88 @@ export function saveSettings(settings: AppSettings) {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 }
 
-export function loadLayout(repoPath: string, settings: AppSettings): UILayout {
+function normalizeLayout(raw: unknown, settings: AppSettings): UILayout {
+  const value = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Partial<UILayout> : {};
+  return {
+    // 左侧导航宽度不设上限（用户可自由拖拽）；仅挡住手工改坏的非法值。
+    leftWidth: bounded(value.leftWidth, 0, 100_000, DEFAULT_LAYOUT.leftWidth),
+    inspectorSize: bounded(value.inspectorSize, 0, 100_000, DEFAULT_LAYOUT.inspectorSize),
+    inspectorInfoHeight: bounded(value.inspectorInfoHeight, 60, 100_000, DEFAULT_LAYOUT.inspectorInfoHeight),
+    showLeft: typeof value.showLeft === "boolean" ? value.showLeft : settings.showLeftPanel,
+    showInspector: typeof value.showInspector === "boolean" ? value.showInspector : true,
+    // 变更文件列表宽度不设上限（用户可自由拖拽）；仅挡住手工改坏的非法值。
+    changesWidth: bounded(value.changesWidth, 0, 100_000, DEFAULT_LAYOUT.changesWidth),
+    changesListSplit: bounded(value.changesListSplit, 0.15, 0.85, DEFAULT_LAYOUT.changesListSplit),
+    showRemoteBranches: booleanOption(value.showRemoteBranches, true),
+    showTags: booleanOption(value.showTags, true),
+    showGraphColumn: booleanOption(value.showGraphColumn, true),
+    showAuthorColumn: booleanOption(value.showAuthorColumn, true),
+    showDateColumn: booleanOption(value.showDateColumn, true),
+    showShaColumn: booleanOption(value.showShaColumn, true),
+    relativeDate: booleanOption(value.relativeDate, false),
+  };
+}
+
+function legacyLayoutKeys(): string[] {
   try {
-    const raw: Partial<UILayout> = JSON.parse(localStorage.getItem(LAYOUT_PREFIX + repoPath) ?? "{}");
-    return {
-      // 左侧导航宽度不设上限（用户可自由拖拽）；仅挡住手工改坏的非法值。
-      leftWidth: bounded(raw.leftWidth, 0, 100_000, DEFAULT_LAYOUT.leftWidth),
-      inspectorSize: bounded(raw.inspectorSize, 0, 100_000, DEFAULT_LAYOUT.inspectorSize),
-      inspectorInfoHeight: bounded(raw.inspectorInfoHeight, 60, 100_000, DEFAULT_LAYOUT.inspectorInfoHeight),
-      showLeft: typeof raw.showLeft === "boolean" ? raw.showLeft : settings.showLeftPanel,
-      showInspector: typeof raw.showInspector === "boolean" ? raw.showInspector : true,
-      // 变更文件列表宽度不设上限（用户可自由拖拽）；仅挡住手工改坏的非法值。
-      changesWidth: bounded(raw.changesWidth, 0, 100_000, DEFAULT_LAYOUT.changesWidth),
-      changesListSplit: bounded(raw.changesListSplit, 0.15, 0.85, DEFAULT_LAYOUT.changesListSplit),
-      showRemoteBranches: booleanOption(raw.showRemoteBranches, true),
-      showTags: booleanOption(raw.showTags, true),
-      showGraphColumn: booleanOption(raw.showGraphColumn, true),
-      showAuthorColumn: booleanOption(raw.showAuthorColumn, true),
-      showDateColumn: booleanOption(raw.showDateColumn, true),
-      showShaColumn: booleanOption(raw.showShaColumn, true),
-      relativeDate: booleanOption(raw.relativeDate, false),
-    };
+    const keys: string[] = [];
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index);
+      if (key && key.startsWith(LEGACY_LAYOUT_PREFIX)) keys.push(key);
+    }
+    return keys.sort();
   } catch {
-    return { ...DEFAULT_LAYOUT, showLeft: settings.showLeftPanel };
+    return [];
   }
 }
 
-export function saveLayout(repoPath: string, layout: UILayout) {
+function clearLegacyLayouts() {
   try {
-    localStorage.setItem(LAYOUT_PREFIX + repoPath, JSON.stringify(layout));
+    legacyLayoutKeys().forEach((key) => localStorage.removeItem(key));
+  } catch {
+    // 清理失败不影响新布局。
+  }
+}
+
+/** 读取全局布局；没有全局记录时，把任一旧版按仓库布局迁移过来。 */
+function readStoredLayout(): unknown {
+  try {
+    const raw = localStorage.getItem(LAYOUT_KEY);
+    if (raw !== null) return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  try {
+    for (const key of legacyLayoutKeys()) {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed: unknown = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+      localStorage.setItem(LAYOUT_KEY, raw);
+      clearLegacyLayouts();
+      return parsed;
+    }
+  } catch {
+    // 迁移失败时使用默认布局。
+  }
+  return null;
+}
+
+/** 主界面布局全局共用；`settings.showLeftPanel` 仅作为首次使用的默认值。 */
+export function loadLayout(settings: AppSettings): UILayout {
+  return normalizeLayout(readStoredLayout(), settings);
+}
+
+export function saveLayout(layout: UILayout) {
+  try {
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout));
   } catch {
     // 隐私模式或存储已满不影响当前会话中的布局调整。
   }
 }
 
-export function resetLayout(repoPath: string, settings: AppSettings): UILayout {
-  try { localStorage.removeItem(LAYOUT_PREFIX + repoPath); } catch { /* 当前会话仍可重置 */ }
+export function resetLayout(settings: AppSettings): UILayout {
+  try { localStorage.removeItem(LAYOUT_KEY); } catch { /* 当前会话仍可重置 */ }
+  clearLegacyLayouts();
   return { ...DEFAULT_LAYOUT, showLeft: settings.showLeftPanel };
 }

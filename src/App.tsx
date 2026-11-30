@@ -16,7 +16,8 @@ import type { Notice } from "./components/NotificationCenter";
 import Dialog from "./ui/Dialog";
 import Icon from "./ui/Icon";
 import { ConfirmProvider, useConfirm } from "./ui/Confirm";
-import { loadSettings, saveSettings } from "./settings";
+import { loadLayout, loadSettings, saveLayout, saveSettings } from "./settings";
+import type { UILayout } from "./settings";
 import { hasDirtyDialogs } from "./dialogState";
 import { fitWindowState, loadWindowState, saveWindowState } from "./windowState";
 import type { WindowState } from "./windowState";
@@ -72,6 +73,8 @@ function AppShell({ initialLaunches = [] }: { initialLaunches?: LaunchRequest[] 
   const [activePath, setActivePath] = useState<string | null>(null);
   const [recent, setRecent] = useState<string[]>(() => TEST_REPO ? [] : recentRepos());
   const [settings, setSettings] = useState(loadSettings);
+  /** 主界面布局全仓库共用一份；切换仓库时左右侧栏、检查器与分割条不再跳动。 */
+  const [workspaceLayout, setWorkspaceLayout] = useState<UILayout>(() => loadLayout(settings));
   const [showSettings, setShowSettings] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
   const [explorerIntegrationSupported, setExplorerIntegrationSupported] = useState(false);
@@ -208,6 +211,7 @@ function AppShell({ initialLaunches = [] }: { initialLaunches?: LaunchRequest[] 
   }, [flushWindowState]);
 
   useEffect(() => { if (!TEST_REPO) saveSettings(settings); }, [settings]);
+  useEffect(() => { if (!TEST_REPO) saveLayout(workspaceLayout); }, [workspaceLayout]);
   useEffect(() => { if (!TEST_REPO) saveRepoGroups(repoGroups); }, [repoGroups]);
   useEffect(() => { if (!TEST_REPO) saveRepositoryRecords(records); }, [records]);
   // 任务栏 / Alt+Tab 标题跟随活动仓库和草稿状态，而不是固定为应用名。
@@ -958,6 +962,7 @@ function AppShell({ initialLaunches = [] }: { initialLaunches?: LaunchRequest[] 
         onReorderGroupRepos={reorderGroupRepos}
         onReorderGroups={reorderVisibleGroups}
         groupNavMode={settings.groupNavMode}
+        restoringTabs={restoring}
         onRepoGroupsChange={updateRepoGroups}
         onSetRepoAlias={(path, alias) => updateRepoGroups(setRepoAlias(repoGroups, path, alias))}
         onSetRepoGroup={(path, groupId) => updateRepoGroups(setRepoGroup(repoGroups, path, groupId))}
@@ -973,6 +978,8 @@ function AppShell({ initialLaunches = [] }: { initialLaunches?: LaunchRequest[] 
             repo={repo}
             active={repo.path === activePath}
             settings={settings}
+            layout={workspaceLayout}
+            setLayout={setWorkspaceLayout}
             onSettings={() => setShowSettings(true)}
             onNotify={(kind, message, details) => notify(repo.path, kind, message, details, repo.name)}
             onMeta={(value) => updateMeta(repo.path, value)}

@@ -81,7 +81,8 @@ kbd { font: 11px Consolas, monospace; }
 .repository-tab.active { color: var(--fg); background: var(--selected); box-shadow: inset 0 1px 0 var(--repo-group-color), inset 1px 0 0 var(--repo-group-color), inset -1px 0 0 var(--repo-group-color); }
 .repository-tab.active::before, .repository-tab:hover::before, .tab-group .repository-tab:last-of-type::before { display: none; }
 .repository-tab-icon { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 18px; width: 18px; height: 18px; }
-.repo-avatar { display: inline-flex; align-items: center; justify-content: center; border-radius: 5px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); color: #fff; font-weight: 600; letter-spacing: .02em; line-height: 1; flex: 0 0 auto; pointer-events: none; }
+/* 仓库用圆形徽标，分组保持圆角方形；外圈取底色的轻度提亮色，进一步区分两者。 */
+.repo-avatar { display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; box-shadow: 0 0 0 1px color-mix(in srgb, var(--repo-avatar-color) 62%, #fff 38%), inset 0 0 0 1px rgba(255, 255, 255, .16); color: #fff; font-weight: 600; letter-spacing: .02em; line-height: 1; flex: 0 0 auto; pointer-events: none; }
 .repository-tab .group-avatar { flex: 0 0 auto; }
 .tab-group { position: relative; display: flex; align-items: stretch; flex: 0 0 auto; border-radius: 8px 8px 0 0; }
 .tab-group + .tab-group { margin-left: 6px; }
@@ -202,13 +203,6 @@ kbd { font: 11px Consolas, monospace; }
 .commit-files-header .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
 .commit-files-list { flex: 1; min-height: 0; overflow: auto; outline: none; }
 .commit-files-list:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.commit-file-item { display: flex; align-items: center; gap: 6px; min-height: 26px; padding: 3px 10px; cursor: default; white-space: nowrap; user-select: none; }
-.commit-file-item:hover { background: var(--hover); }
-.commit-file-item.selected { background: var(--selected); color: #fff; }
-.commit-file-item .file-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.commit-file-dir { display: flex; width: 100%; min-height: 24px; align-items: center; justify-content: flex-start; gap: 6px; padding: 3px 8px; border: 0; border-radius: 0; background: transparent; color: var(--muted); font-size: 11px; text-align: left; white-space: nowrap; }
-.commit-file-dir > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.commit-file-dir:hover { background: var(--hover); color: var(--fg); }
 .main-history-diff { position: relative; flex: 0 0 auto; max-height: calc(100% - 120px); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .main-history-diff > .diff-view { flex: 1; min-width: 0; min-height: 0; }
 .main-history-diff .diff-toolbar { border-top: 0; }
@@ -287,19 +281,20 @@ kbd { font: 11px Consolas, monospace; }
 .diff-mode-group .icon-button { width: 28px; height: 22px; border-radius: 999px; }
 .diff-mode-group .icon-button + .icon-button { margin-left: 1px; }
 .diff-prev .icon { transform: rotate(180deg); }
-.text-toggle { padding: 2px 6px; border: 0; background: transparent; color: var(--muted); font-size: 11px; }
-.text-toggle.active { color: var(--accent); background: var(--hover); }
 .diff-body { display: flex; flex: 1; min-height: 0; }
 .diff-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .diff-file-column { width: 250px; min-width: 160px; flex: 0 0 auto; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); background: var(--surface); }
 .diff-file-header { min-height: 34px; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0 8px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 11px; }
 .diff-file-list { flex: 1; min-height: 0; overflow: auto; }
-.diff-file-item { display: flex; align-items: center; gap: 6px; min-height: 27px; padding: 3px 8px; cursor: default; white-space: nowrap; }
-.diff-file-item:hover { background: var(--hover); }
-.diff-file-item.selected { background: var(--selected); box-shadow: inset 2px 0 var(--accent); }
-.diff-directory { display: flex; width: 100%; justify-content: flex-start; border: 0; background: transparent; color: var(--muted); padding-top: 5px; padding-bottom: 3px; font-size: 11px; }
-.file-path { overflow: hidden; text-overflow: ellipsis; font-family: Consolas, monospace; font-size: 12px; }
-.file-status { width: 14px; text-align: center; font-weight: 700; flex-shrink: 0; }
+/* 文件列表右上角统一的视图切换按钮：路径列表 / 文件名 + 目录 / 目录树。 */
+.file-view-button { width: 24px; height: 24px; flex: 0 0 24px; padding: 0; border-color: transparent; background: transparent; color: var(--muted); }
+.file-view-button:hover:not(:disabled) { background: var(--hover); color: var(--fg); }
+.file-path { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; font-family: Consolas, monospace; font-size: 12px; }
+.mode-path .file-path { flex: 1 1 auto; }
+.mode-file-dir .file-path { flex: 0 1 auto; }
+.file-dir { flex: 1 1 auto; min-width: 0; margin-left: 6px; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 12px; }
+/* 状态字母做成带底色的徽标，所有文件列表保持一致。 */
+.file-status { width: 16px; height: 16px; flex: 0 0 16px; display: inline-flex; align-items: center; justify-content: center; border-radius: 3px; background: color-mix(in srgb, currentColor 18%, transparent); font-size: 10px; font-weight: 700; line-height: 1; }
 .status-added, .status-new { color: var(--green); }
 .status-modified { color: var(--yellow); }
 .status-deleted, .status-conflicted { color: var(--red); }
@@ -347,9 +342,8 @@ kbd { font: 11px Consolas, monospace; }
 /* 变更工作区 */
 .changes-panel { display: flex; flex: 1; height: 100%; min-width: 0; min-height: 0; }
 .changes-left { min-width: 0; flex: 0 0 auto; display: flex; flex-direction: column; background: var(--surface); }
-.changes-filter { display: flex; align-items: center; gap: 5px; margin: 6px; padding: 0 6px; border: 1px solid var(--border); border-radius: 4px; color: var(--muted); }
+.changes-filter { display: flex; align-items: center; gap: 5px; margin: 6px; padding: 0 4px 0 6px; border: 1px solid var(--border); border-radius: 4px; color: var(--muted); }
 .changes-filter input { min-width: 0; flex: 1; border: 0; background: transparent; }
-.changes-tree-toggle { flex: 0 0 auto; padding: 2px 4px; font-size: 11px; white-space: nowrap; }
 /* 未暂存 / 已暂存共用一个可拖拽高度：上列表按比例占位，下列表填充剩余空间。 */
 .changes-lists { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .changes-list-slot { display: flex; flex: 0 1 auto; flex-direction: column; min-height: 0; }
@@ -358,18 +352,27 @@ kbd { font: 11px Consolas, monospace; }
 .changes-list-header strong { display: flex; align-items: center; gap: 6px; font-weight: 500; }
 .changes-list-header > div { display: flex; gap: 3px; }
 .changes-list-header button { padding: 2px 6px; font-size: 11px; }
+.changes-stage-actions { align-items: center; }
+.changes-stage-actions .icon-button { width: 24px; height: 24px; padding: 0; border-color: transparent; background: transparent; color: var(--muted); }
+.changes-stage-actions .icon-button:hover:not(:disabled) { background: var(--hover); color: var(--fg); }
 .changes-items { flex: 1; overflow-y: auto; outline: none; user-select: none; }
 .changes-items:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.changes-item { display: flex; align-items: center; gap: 6px; min-height: 27px; padding: 3px 8px; white-space: nowrap; cursor: default; user-select: none; }
-.changes-item:hover { background: var(--hover); }
-.changes-item.selected { background: var(--selected); }
-.changes-item.preview { box-shadow: inset 2px 0 var(--accent); }
+.changes-item, .commit-file-item, .diff-file-item { display: flex; align-items: center; gap: 6px; min-height: 27px; padding: 3px 8px; white-space: nowrap; cursor: default; user-select: none; overflow: hidden; }
+.changes-item:hover, .commit-file-item:hover, .diff-file-item:hover { background: var(--hover); }
+.changes-item.selected, .commit-file-item.selected, .diff-file-item.selected { background: var(--selected); }
+.commit-file-item.selected { color: #fff; }
+.diff-file-item.selected, .changes-item.preview { box-shadow: inset 2px 0 var(--accent); }
 .changes-item.conflicted { color: #ffc078; }
-.changes-item input[type="checkbox"] { width: 13px; height: 13px; margin: 0; flex: 0 0 13px; }
-.changes-directory { display: flex; align-items: center; justify-content: flex-start; gap: 6px; width: 100%; min-height: 24px; border: 0; background: transparent; color: var(--muted); padding-top: 3px; padding-bottom: 3px; padding-right: 8px; font-size: 11px; white-space: nowrap; cursor: pointer; text-align: left; user-select: none; }
-.changes-directory:hover { background: var(--hover); }
-/* 目录名与同层级文件名对齐：补上文件行的状态字母列宽。 */
-.changes-dir-spacer { width: 14px; flex: 0 0 14px; }
+/* 文件列表目录行共用：折叠箭头 + 黄色文件夹 + 名称；缩进由 tree-indents 绘制。 */
+.file-tree-dir { display: flex; align-items: center; justify-content: flex-start; gap: 6px; width: 100%; min-height: 25px; border: 0; border-radius: 0; background: transparent; color: var(--fg); padding: 3px 8px 3px 6px; font-size: 12px; white-space: nowrap; cursor: pointer; text-align: left; user-select: none; }
+.file-tree-dir:hover { background: var(--hover); color: var(--fg); }
+.tree-disclosure { display: inline-flex; flex: 0 0 12px; color: var(--muted); }
+.tree-folder-icon { display: inline-flex; flex: 0 0 14px; color: var(--yellow); }
+.tree-folder-icon .icon { fill: color-mix(in srgb, var(--yellow) 22%, transparent); }
+.tree-dir-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* 目录树缩进：每级 14px，与 Git Extensions 一致只用留白，不画分隔线。 */
+.tree-indents { display: flex; align-self: stretch; flex: 0 0 auto; }
+.tree-indent { width: 14px; }
 .changes-preview { flex: 1; min-width: 0; overflow: hidden; }
 .commit-box { position: relative; display: flex; flex-direction: column; gap: 5px; padding: 7px; border-top: 1px solid var(--border); }
 .commit-box textarea { resize: none; }
@@ -487,6 +490,8 @@ kbd { font: 11px Consolas, monospace; }
 
 /* Fetch / Pull / Push 锚定面板（顶部对齐工具栏按钮，确认后在面板内显示进度） */
 .remote-panel { position: fixed; z-index: 300; width: min(460px, calc(100vw - 16px)); max-height: calc(100vh - 16px); display: flex; flex-direction: column; background: var(--elevated); border: 1px solid #3a4350; border-radius: 8px; box-shadow: 0 16px 44px rgba(0, 0, 0, .55); }
+/* 弹窗 / 提交面板复用主界面远程面板的进度条与输出样式。 */
+.operation-progress { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
 .remote-panel-title { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); color: var(--fg); }
 .remote-panel-title strong { font-size: 14px; font-weight: 600; }
 .remote-panel-body { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; overflow: auto; }

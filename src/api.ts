@@ -120,8 +120,8 @@ export const api = {
     writeInvoke<string>("fetch_with_progress", { path, remote: options.remote, prune: options.prune ?? false, force: options.force ?? false, noTags: options.noTags ?? false, operationId }),
   pull: (path: string, mode: PullMode = "default", autostash = false, remote?: string, branch?: string, fetchOnly = false, prune = false, tagsMode: "auto" | "all" | "none" = "auto") =>
     writeInvoke<string>("pull", { path, mode, autostash, remote, branch, fetchOnly, prune, tagsMode }),
-  pullWithProgress: (path: string, mode: PullMode, autostash: boolean, remote: string | undefined, branch: string | undefined, prune: boolean, tagsMode: "auto" | "all" | "none", operationId: string) =>
-    writeInvoke<string>("pull_with_progress", { path, mode, autostash, remote, branch, fetchOnly: false, prune, tagsMode, operationId }),
+  pullWithProgress: (path: string, mode: PullMode, autostash: boolean, remote: string | undefined, branch: string | undefined, prune: boolean, tagsMode: "auto" | "all" | "none", operationId: string, fetchOnly = false) =>
+    writeInvoke<string>("pull_with_progress", { path, mode, autostash, remote, branch, fetchOnly, prune, tagsMode, operationId }),
   pullWithOutput: (path: string) => writeInvoke<CommandOutput>("pull_with_output", { path }),
   getPushInfo: (path: string) => invoke<PushInfo>("get_push_info", { path }),
   getUnpushedCommits: (path: string, remote?: string | null, branch?: string | null) =>

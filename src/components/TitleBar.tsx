@@ -33,6 +33,8 @@ interface Props {
   onReorderGroupRepos: (groupId: string, orderedPaths: string[]) => void;
   onReorderGroups: (orderedGroupIds: string[]) => void;
   groupNavMode: GroupNavMode;
+  /** 启动恢复期间保留已保存的分组收起状态。 */
+  restoringTabs: boolean;
   onRepoGroupsChange: (next: RepoGroupConfig) => void;
   onSetRepoAlias: (path: string, alias: string) => void;
   onSetRepoGroup: (path: string, groupId: string) => void;
@@ -103,6 +105,7 @@ export default function TitleBar(props: Props) {
         meta={props.meta}
         repoGroups={config}
         groupNavMode={props.groupNavMode}
+        restoring={props.restoringTabs}
         onSetAlias={props.onSetRepoAlias}
         onSetGroup={props.onSetRepoGroup}
         onActivate={props.onActivate}

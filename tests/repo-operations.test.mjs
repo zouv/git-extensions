@@ -225,6 +225,8 @@ test("Fetch / Pull / Push 进度命令完整传递选项与 operationId", async 
   assert.deepEqual(received.at(-1), ["fetch_with_progress", { path: "progress", remote: "origin", prune: false, force: true, noTags: true, operationId: "op-fetch" }]);
   await api.pullWithProgress("progress", "rebase", false, "origin", "main", true, "all", "op-pull");
   assert.deepEqual(received.at(-1), ["pull_with_progress", { path: "progress", mode: "rebase", autostash: false, remote: "origin", branch: "main", fetchOnly: false, prune: true, tagsMode: "all", operationId: "op-pull" }]);
+  await api.pullWithProgress("progress", "default", false, "origin", undefined, false, "auto", "op-fetch-only", true);
+  assert.deepEqual(received.at(-1), ["pull_with_progress", { path: "progress", mode: "default", autostash: false, remote: "origin", branch: undefined, fetchOnly: true, prune: false, tagsMode: "auto", operationId: "op-fetch-only" }]);
   const preview = { branch: "main", branchRef: "refs/heads/main", headOid: "head", hasUpstream: false, upstream: null, remotes: ["origin"] };
   await api.pushWithProgress("progress", "origin", "main", preview, false, true, false, false, true, "op-push");
   assert.deepEqual(received.at(-1), ["push_with_progress", { path: "progress", remote: "origin", branch: "main", expectedHead: "head", expectedBranch: "refs/heads/main", forceWithLease: false, pushTags: true, force: false, recurseSubmodules: false, noVerify: true, operationId: "op-push" }]);

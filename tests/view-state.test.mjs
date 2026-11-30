@@ -13,6 +13,7 @@ const {
   extractHunkPatch,
   buildBranchTree,
   buildFileTreeRows,
+  fileRowIndent,
   rangeSelection,
   applyAutosquashOrder,
 } = await import(url);
@@ -134,6 +135,12 @@ test("buildFileTreeRows 按路径排序生成目录行并保留原清单下标",
     "dir:src/deep@1",
     "file:c@2#3",
   ]);
+});
+
+test("目录内文件行比父目录再缩进一级，根级文件保持 0", () => {
+  assert.equal(fileRowIndent(0), 0);
+  assert.equal(fileRowIndent(1), 2);
+  assert.equal(fileRowIndent(3), 4);
 });
 
 test("buildFileTreeRows 折叠目录隐藏其下文件与子目录，嵌套折叠只影响子树", () => {

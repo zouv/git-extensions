@@ -7,7 +7,10 @@ const changesPanel = await read("../src/components/ChangesPanel.tsx");
 const pushDialog = await read("../src/components/PushDialog.tsx");
 const commitContent = await read("../src/components/CommitContentDialog.tsx");
 const diffView = await read("../src/components/DiffView.tsx");
+const commitFilesPanel = await read("../src/components/CommitFilesPanel.tsx");
+const fileListViewControl = await read("../src/components/FileListViewControl.tsx");
 const ignoreDialog = await read("../src/explorer/IgnorePathDialog.tsx");
+const iconSource = await read("../src/ui/Icon.tsx");
 const styles = await read("../src/styles.css");
 const cli = await read("../src-tauri/src/git/cli.rs");
 const commands = await read("../src-tauri/src/git/commands.rs");
@@ -25,10 +28,10 @@ test("变更面板右键接入 ignore 弹窗（文件与目录树节点）并支
 });
 
 test("变更面板目录树复用公共树构建并保留键盘导航", () => {
-  assert.match(changesPanel, /buildFileTreeRows\(visible\.map/);
-  assert.match(changesPanel, /listMode === "tree"/);
+  assert.match(changesPanel, /buildFileTreeRows\(sorted\.map/);
+  assert.match(changesPanel, /viewMode === "tree"/);
   assert.match(changesPanel, /kind: "dir"; dir: string/);
-  assert.match(changesPanel, /onKeyDown=\{\(event\) => listKeyDown\(event, side, visible\)\}/);
+  assert.match(changesPanel, /onKeyDown=\{\(event\) => listKeyDown\(event, side, visibleFiles\)\}/);
 });
 
 test("变更文件列表宽度不再夹取上限", () => {
@@ -65,20 +68,54 @@ test("get_unpushed_commits 是只读命令并完整注册", () => {
   assert.match(lib, /git::commands::get_unpushed_commits,/);
 });
 
-test("目录树目录与文件列对齐，文件列表支持常规多选", () => {
-  assert.match(styles, /\.changes-directory \{ display: flex; align-items: center; justify-content: flex-start;/);
-  assert.match(styles, /\.changes-dir-spacer \{ width: 14px;/);
-  assert.match(styles, /\.changes-item input\[type="checkbox"\] \{ width: 13px;/);
+test("目录树使用 Git Extensions 风格且文件列表支持常规多选", () => {
+  assert.match(styles, /\.file-tree-dir \{ display: flex; align-items: center; justify-content: flex-start;/);
+  assert.match(styles, /\.tree-folder-icon \{/);
+  assert.match(styles, /\.tree-indents \{/);
+  assert.doesNotMatch(styles, /\.changes-item input\[type="checkbox"\]/);
+  assert.doesNotMatch(changesPanel, /<input type="checkbox" aria-label=\{`选择/);
   assert.match(changesPanel, /rangeSelection\(visible\.map/);
   assert.match(changesPanel, /event\.key\.toLowerCase\(\) === "a"/);
   assert.match(changesPanel, /setSelected\(\(prev\) => \(\{ \.\.\.prev, \[side\]: new Set\(visible\.map/);
   assert.match(changesPanel, /event\.ctrlKey \|\| event\.metaKey/);
   assert.match(changesPanel, /if \(event\.shiftKey\)/);
-  assert.match(changesPanel, /onClick=\{\(event\) => onRowClick\(event, side, row\.value, visible\)\}/);
-  // Ctrl+A / Shift+点击只改变行选中，勾选框由复选框单独维护。
+  assert.match(changesPanel, /onClick=\{\(event\) => onRowClick\(event, side, row\.value, visibleFiles\)\}/);
+  // 行选中即批量范围，不再维护独立的勾选集合。
   assert.match(changesPanel, /targetPaths\(side\)/);
   assert.match(styles, /\.changes-items \{[^}]*user-select: none/);
   assert.match(styles, /\.changes-item\.preview \{ box-shadow: inset 2px 0 var\(--accent\)/);
+});
+
+test("变更列表三视图经统一图标菜单切换并跨窗口持久化", () => {
+  assert.match(fileListViewControl, /Show as Path List/);
+  assert.match(fileListViewControl, /Show as File and Dir List/);
+  assert.match(fileListViewControl, /Show as Filesystem Tree/);
+  assert.match(fileListViewControl, /useSyncExternalStore\(subscribeChangesViewMode, getChangesViewMode\)/);
+  assert.match(fileListViewControl, /setChangesViewMode\(item\.mode\)/);
+  assert.match(fileListViewControl, /aria-haspopup="menu"/);
+  assert.doesNotMatch(fileListViewControl, /localStorage/);
+  assert.match(styles, /\.file-view-button \{/);
+});
+
+test("所有文件列表复用同一视图菜单与目录树样式", () => {
+  for (const source of [changesPanel, commitFilesPanel, diffView]) {
+    assert.match(source, /import FileListViewControl, \{ useChangesViewMode \} from "\.\/FileListViewControl"/);
+    assert.match(source, /<FileListViewControl \/>/);
+    assert.match(source, /useChangesViewMode\(\)/);
+    assert.match(source, /<TreeIndents depth=\{fileRowIndent\(row\.depth\)\} \/>/);
+    assert.match(source, /className="[^"]*file-tree-dir"/);
+  }
+  assert.match(commitFilesPanel, /viewMode === "file-dir" && dir/);
+  assert.match(diffView, /viewMode === "file-dir" && dir/);
+  assert.match(changesPanel, /viewMode === "file-dir" && dir/);
+});
+
+test("暂存 / 取消暂存的选中与全部使用单 / 双箭头图标", () => {
+  assert.match(changesPanel, /name=\{side === "staged" \? "chevron-up" : "chevron-down"\}/);
+  assert.match(changesPanel, /name=\{side === "staged" \? "chevrons-up" : "chevrons-down"\}/);
+  assert.match(iconSource, /"chevrons-down":/);
+  assert.match(iconSource, /"chevrons-up":/);
+  assert.match(styles, /\.changes-stage-actions \.icon-button \{/);
 });
 
 test("未暂存 / 已暂存列表支持拖拽调整高度", async () => {

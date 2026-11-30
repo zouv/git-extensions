@@ -9,13 +9,15 @@ interface Props {
 }
 
 /** 仓库配置内容：主窗口弹窗与资源管理器轻量窗口共用。 */
-export function RepositorySettingsContent({ repo, setMessage }: { repo: RepoInfo; setMessage?: (message: string) => void }) {
+export function RepositorySettingsContent({ repo, setMessage, onChanged }: { repo: RepoInfo; setMessage?: (message: string) => void; onChanged?: () => void }) {
   const repoPath = repo.path;
   const [remotes, setRemotes] = useState<RemoteInfo[] | null>(null);
   const [pushInfo, setPushInfo] = useState<PushInfo | null>(null);
   const [aheadBehind, setAheadBehind] = useState<AheadBehind | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [originUrl, setOriginUrl] = useState("");
+  const [savingOrigin, setSavingOrigin] = useState(false);
 
   const reload = async () => {
     setLoading(true); setError("");
@@ -26,6 +28,7 @@ export function RepositorySettingsContent({ repo, setMessage }: { repo: RepoInfo
         api.getAheadBehind(repoPath).catch(() => null),
       ]);
       setRemotes(nextRemotes);
+      setOriginUrl(nextRemotes.find((remote) => remote.name === "origin")?.fetchUrl ?? "");
       setPushInfo(nextPush);
       setAheadBehind(nextAhead);
     } catch (reason) {
@@ -38,9 +41,28 @@ export function RepositorySettingsContent({ repo, setMessage }: { repo: RepoInfo
 
   useEffect(() => { void reload(); }, [repoPath]);
 
+  const origin = remotes?.find((remote) => remote.name === "origin") ?? null;
+
+  const saveOriginUrl = async () => {
+    const url = originUrl.trim();
+    if (!origin || !url || url === origin.fetchUrl || savingOrigin) return;
+    setSavingOrigin(true); setError("");
+    try {
+      await api.remoteSetUrl(repoPath, "origin", url, false);
+      setMessage?.("已更新 origin 地址");
+      onChanged?.();
+      await reload();
+    } catch (reason) {
+      setError(String(reason));
+      setMessage?.(String(reason));
+    } finally {
+      setSavingOrigin(false);
+    }
+  };
+
   return <>
     <div className="repository-settings-actions">
-      <button disabled={loading} onClick={() => void reload()}>刷新</button>
+      <button disabled={loading || savingOrigin} onClick={() => void reload()}>刷新</button>
     </div>
     {error && <InlineError message={error} />}
     {loading && !remotes && <div className="empty-state"><span className="spinner" /><span>读取仓库设置…</span></div>}
@@ -64,6 +86,16 @@ export function RepositorySettingsContent({ repo, setMessage }: { repo: RepoInfo
         </dl>
       </section>
       <section>
+        <h4>Origin 地址</h4>
+        {origin ? <>
+          <div className="branch-create">
+            <input aria-label="Origin URL" placeholder="https://example.com/repo.git" disabled={loading || savingOrigin} value={originUrl} onChange={(e) => setOriginUrl(e.target.value)} />
+            <button disabled={loading || savingOrigin || !originUrl.trim() || originUrl.trim() === origin.fetchUrl} onClick={() => void saveOriginUrl()}>{savingOrigin ? "保存中…" : "保存地址"}</button>
+          </div>
+          {origin.pushUrl && origin.pushUrl !== origin.fetchUrl && <p className="panel-hint">独立 Push URL：<span className="mono">{origin.pushUrl}</span>（修改 origin 地址不会覆盖它）。</p>}
+        </> : <p className="panel-hint">当前仓库没有名为 origin 的远程。</p>}
+      </section>
+      <section>
         <h4>远程仓库</h4>
         {remotes && remotes.length === 0 && <p className="panel-hint">当前仓库没有配置远程。</p>}
         {remotes && remotes.length > 0 && <div className="repository-remotes" role="table" aria-label="远程仓库">
@@ -77,7 +109,7 @@ export function RepositorySettingsContent({ repo, setMessage }: { repo: RepoInfo
           </div>)}
         </div>}
       </section>
-      <div className="settings-note">此面板只读展示当前仓库配置。远程地址修改请使用工具栏的「远程管理」；分支、上游和推送目标由 Git 配置决定。</div>
+      <div className="settings-note">Origin 地址可在此修改；其它远程地址请使用工具栏的「远程管理」；分支、上游和推送目标由 Git 配置决定。</div>
     </div>
   </>;
 }

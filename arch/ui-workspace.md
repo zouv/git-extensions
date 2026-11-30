@@ -17,13 +17,16 @@
 | `src/branchDelete.ts` | 分支目录收集与删除计划纯函数：`prefix/` 匹配、嵌套、远程 HEAD 排除、合并状态 → 是否强制 | 改目录删除规则 |
 | `src/branchDeleteDialog.tsx` | 单分支 / 本地目录 / 远程目录删除确认框：动态确认按钮与警告文案 | 改删除确认文案或样式 |
 | `src/components/RevisionGrid.tsx` | 虚拟化提交列表 + Canvas 分支图；`aria-activedescendant`、容器级方向键、增量图宽；引用紧贴分支图与主题（无固定空白列），整行高亮覆盖分支图节点；View 菜单控制图列 / 作者 / 日期 / SHA / 远程标签 / 标签 / 相对时间；可选 `showColumnHeader` + 受控 `columnWidths`（仅 View history 启用） | 改列表 / 图渲染 / 列宽规则 |
-| `src/components/CommitFilesPanel.tsx` | 检查器下半部的提交变更文件列表：列表 / 文件树切换、状态字母 + 路径、500 条封顶、上下键 / Home / End / Enter、与底部 Diff 联动 | 改提交文件列表交互 |
+| `src/components/CommitFilesPanel.tsx` | 检查器下半部的提交变更文件列表：三视图（路径 / 文件名 + 目录 / 目录树，统一菜单）、黄色文件夹与状态徽标、500 条封顶、上下键 / Home / End / Enter、与底部 Diff 联动 | 改提交文件列表交互 |
+| `src/components/FileListViewControl.tsx` | 文件列表统一的视图切换按钮：图标随当前模式变化，点击弹出 Path List / File and Dir List / Filesystem Tree 菜单；通过 `changesViewMode.ts` 订阅并广播 | 改文件列表视图菜单 / 图标 |
 | `src/components/CommitInfo.tsx` | 提交详情；SHA / 邮箱复制、包含分支 / 标签可点击过滤 | 改详情字段展示 |
-| `src/components/DiffView.tsx` | 文件列表 / 目录树、过滤与 500 条封顶、按需 patch、Inline / Split 图标分段按钮、完整上下文、hunk 导航与内联 Hunk 暂存 / 取消暂存 / 丢弃、行右键、增删统计、显示模式 / 换行 / 折叠 / 完整内容经 diffPrefs 全局共享 | 改 diff 展示 |
+| `src/components/DiffView.tsx` | 文件列表 / 目录树（与提交、变更界面共用同一视图菜单）、过滤与 500 条封顶、按需 patch、Inline / Split 图标分段按钮、完整上下文、hunk 导航与内联 Hunk 暂存 / 取消暂存 / 丢弃、行右键、增删统计、显示模式 / 换行 / 折叠 / 完整内容经 diffPrefs 全局共享 | 改 diff 展示 |
 | `src/diffPrefs.ts` | Diff 面板共享状态：模式 / 换行 / 折叠 / 完整内容 / 底部面板高度；全局 localStorage + 同窗口订阅 + 跨窗口 storage 事件同步 | 改 diff 偏好存储 / 同步 |
+| `src/changesViewMode.ts` | 所有文件列表共用的展示方式：路径列表 / 文件名 + 目录列表 / 目录树；全局 localStorage + 同窗口订阅 + 跨窗口 storage 事件同步，主窗口、提交窗口、Diff 文件列共用 | 改变更 / 文件列表视图偏好 / 同步 |
+| `src/ui/FileTree.tsx` | 文件树共用片段：`TreeIndents` 层级缩进、`TreeDisclosure` 折叠箭头、`TreeFolderIcon` 黄色文件夹、`splitFilePath` 文件名 / 目录拆分 | 改文件树行结构 |
 | `src/viewState.ts` | Diff 解析 / 分类 / 分栏 / 折叠 / 虚拟窗口、`extractHunkPatch`、`buildFileTreeRows`、`buildBranchTree`、`applyAutosquashOrder`、草稿恢复、dirty 规则 | 改可测试的视图状态规则 |
 | `src/highlight.worker.ts` / `src/languages.ts` | highlight.js 后台高亮、扩展名到语言映射 | 改高亮语言 / 请求协议 |
-| `src/components/ChangesPanel.tsx` | 暂存区 / 工作区列表（列表 / 目录树切换、可拖拽高度）、过滤、行选中（Ctrl+A / Ctrl+点击 / Shift+点击）与独立勾选框、键盘预览、diff 预览（stale-while-revalidate）与 Hunk 级操作、右键还原更改 / ignore 弹窗（复用 explorer IgnorePathDialog）、提交（Amend 位于底部按钮行）与内联错误；批量操作按「行选中 ∪ 勾选」；左侧宽度自由拖拽无上限 | 改 stage/commit 交互 |
+| `src/components/ChangesPanel.tsx` | 暂存区 / 工作区列表（三视图统一菜单、跨窗口持久化；可拖拽高度）、过滤、行选中（Ctrl+A / Ctrl+点击 / Shift+点击）与图标化批量暂存、键盘预览、diff 预览（stale-while-revalidate）与 Hunk 级操作、提交（Amend 位于底部按钮行，提交时显示进度与输出）、右键还原更改 / ignore 弹窗（复用 explorer IgnorePathDialog）与内联错误；批量操作按行选中；左侧宽度自由拖拽无上限 | 改 stage/commit 交互 |
 | `src/components/CommitContentDialog.tsx` | Push 待推送提交的内容查看：提交信息 + 文件清单与按需单文件 diff（getCommitFiles / getCommitFileDiff） | 改提交内容预览 |
 | `src/historyLayout.ts` | View history 分栏 / 列宽持久化：`loadHistoryLayout` / `saveHistoryLayout`（localStorage、范围夹取、首次按窗口宽度给列表宽度） | 改历史窗口布局规则 |
 | `src/components/CompareView.tsx` | 双端提交 / 分支 / 标签对比；保留上一次结果、Enter 触发、内联错误 | 改对比交互 |
@@ -42,14 +45,14 @@
 |---|---|---|
 | 主窗口历史布局 / 检查器 / 底部 Diff | `RepoWorkspace.tsx` 的 `historyView`、`selectedCommitFile`、`loadCommit(oid, openDiff)`、`onRevisionAction("diff")`、检查器分栏与底部 Diff 常驻 / 空状态；`CommitFilesPanel.tsx`；`settings.ts` 的 `inspectorSize` / `inspectorInfoHeight` / `historyDiffHeight` | 上：提交图 + 详情（上）/ 变更文件（下），下：常驻 Diff 面板（未选文件时显示空状态）；双击 / Enter 提交自动打开第一个文件，Esc 取消选中 |
 | 变更预览 / 轮询 | `RepoWorkspace.tsx` 的 `refreshAux`、`pollOnce`；`ChangesPanel.tsx` 的 `showPreview` 与 status effect | 后台重取保留旧 patch；status 无实质变化不重绘 DiffView |
-| 提交 / 暂存 / Amend / Hunk / 还原 / ignore | `ChangesPanel.tsx` 的 `run`、`doCommit`、`toggleAmend`、`applyHunk`、`restorePaths`、`pathsUnder`、`renderList`、`onRowClick`、`targetPaths`、`resizeLists`、`listKeyDown`、`commitError`；`viewState.ts::extractHunkPatch` / `buildFileTreeRows` / `rangeSelection` | 行选中与勾选框分开维护，批量按钮取并集；Ctrl+A 只改行选中；列表分割比例存 `UILayout.changesListSplit`；Amend 自动回填 HEAD 提交信息；Hunk 丢弃与还原更改需危险确认；ignore 经 `IgnorePathDialog` 选根 / 所属目录 |
+| 提交 / 暂存 / Amend / Hunk / 还原 / ignore | `ChangesPanel.tsx` 的 `run`、`doCommit`、`toggleAmend`、`applyHunk`、`restorePaths`、`pathsUnder`、`renderList`、`onRowClick`、`targetPaths`、`resizeLists`、`listKeyDown`、`commitError`；`viewState.ts::extractHunkPatch` / `buildFileTreeRows` / `fileRowIndent` / `rangeSelection`；`changesViewMode.ts`、`FileListViewControl.tsx`、`ui/FileTree.tsx` | 行选中即批量范围（无勾选框）；Ctrl+A / Ctrl+点击 / Shift+点击 / Space 维护选中，Ctrl+A 只选当前可见文件；视图模式存 `changesViewMode.ts` 全局共享，列表分割比例存全局 `UILayout.changesListSplit`；Amend 自动回填 HEAD 提交信息；Hunk 丢弃与还原更改需危险确认；ignore 经 `IgnorePathDialog` 选根 / 所属目录 |
 | Push 待推送提交 / 提交内容查看 | `PushDialog.tsx` 的 unpushed effect 与 `push-commits` 列表（资源管理器轻量窗口）；`CommitContentDialog.tsx`；后端 `cli.rs::get_unpushed_commits` | 有 upstream 比 upstream，无 upstream 按显式 remote/target；baseRef=null 提示先 Fetch；点击行打开内容弹窗 |
 | Fetch / Pull / Push 面板与进度 | `Toolbar.tsx` 的 `data-remote-action` / `remoteAnchor`；`RepoWorkspace.tsx` 的 `remotePanel` / `runRemote`；`RemoteActionPanel.tsx`；`api.ts` 的 `*WithProgress` / `onRemoteProgress`；后端 `commands.rs` 的 `REMOTE_PROGRESS_EVENT` | 面板顶部对齐点击按钮；OK 后同面板显示进度；`operationId` 过滤其它窗口事件 |
 | 提交图选择 / 图宽 / 右键扩展动作 | `RevisionGrid.tsx` 的容器 keydown、`aria-activedescendant`、`graphScan`、`RevisionAction` | 引用与主题紧贴分支图，选中整行高亮覆盖图节点；支持合并到当前分支、Fixup/Squash、导出补丁/归档、Bisect Good/Bad |
 | Diff 模式 / 文件过滤 / Hunk 按钮 | `DiffView.tsx` 的 `changeDiffMode` / `changeWrap` / `toggleCollapse` / `toggleFullContext`、`filteredEntries`、`renderHunkBar`、`openLineMenu`、`goDiff`；`diffPrefs.ts` | 模式 / 换行 / 折叠 / 完整内容经 `setDiffPrefs` 写入并广播给全部实例；文件列表 500 条封顶 |
 | 左侧导航 / 分支文件夹树 | `LeftPanel.tsx` 的 `refFilter`、`refLimit`、`collapsed`、`focusProps`、`treeKeyDown`、`onOpenWorktree`、`onDeleteBranchFolder`；`leftPanelState.ts` 的 `loadLeftPanelCollapsed` / `saveLeftPanelCollapsed`；`viewState.ts::buildBranchTree`；`branchDelete.ts::planBranchFolderDelete`、`decideBranchDeletion` | 分支按 `/` 分层可折叠；默认只展开本地分支，折叠状态按仓库恢复；width 由拖拽决定、不设上限；右键支持远程检出、重命名、远程删除与合并；目录右键可批量删除整棵子树，含当前 HEAD 的本地目录禁用 |
 | 工具栏分支切换 / 分支管理入口 | `Toolbar.tsx` 的 `branchMenu`、`branchItems`、`onCheckoutBranch`；`BranchDialog.tsx` | 下拉列出全部本地分支，当前分支勾选并禁用；底部「分支管理…」才打开管理弹窗；弹窗只在输入真正变化时算 dirty |
-| 工具栏四菜单 / 提交导航 / 视图显示 | `Toolbar.tsx` 的 `repositoryItems` / `navigateItems` / `viewItems` / `commandItems`；`RepoWorkspace.tsx` 的 `goToRevision` / `goParent` / `goChild` / `goMergeBase` / `navigateBackward` / `stepQuickSearch`；`RevisionGrid.tsx` 的 `display`；`settings.ts` 的 `GridDisplayOptions` | 导航只使用已加载的 `revisions` / `parents`；View 显示选项按仓库保存在 `UILayout`，隐藏列不改变后端顺序与 lane |
+| 工具栏四菜单 / 提交导航 / 视图显示 | `Toolbar.tsx` 的 `repositoryItems` / `navigateItems` / `viewItems` / `commandItems`；`RepoWorkspace.tsx` 的 `goToRevision` / `goParent` / `goChild` / `goMergeBase` / `navigateBackward` / `stepQuickSearch`；`RevisionGrid.tsx` 的 `display`；`settings.ts` 的 `GridDisplayOptions` | 导航只使用已加载的 `revisions` / `parents`；View 显示选项随全局 `UILayout` 全仓库共用，隐藏列不改变后端顺序与 lane |
 | Merge / Pull / Remotes / Worktree / 搜索 / 命令日志 / Bisect | `MergeDialog.tsx`、`PullDialog.tsx`、`RemotesDialog.tsx`、`WorktreeDialog.tsx`、`SearchDialog.tsx`、`CommandLogDialog.tsx`；`RepoWorkspace.tsx` 的 Bisect 横幅 | `Ctrl+Shift+H` 打开搜索、`Ctrl+Shift+G` 打开命令日志 |
 | 对比基准 | `RepoWorkspace.tsx` 的 `compareBase`、`onRevisionAction("compare-base")`；`Toolbar.tsx` 的 `compare-base-chip`；`RevisionGrid.tsx` 菜单标签 | 基准 chip 可清除；Esc 先清基准 |
 | 提交统计 | `RepoWorkspace.tsx` 的 `showStatistics`；`Toolbar.tsx` 的设置按钮左侧入口；`StatisticsDialog.tsx` 的 tab / revspec / author / BarChart；后端 `stats.rs::get_statistics` | 作者筛选只影响时间桶与总数；统计上限 100,000 提交 |
@@ -85,13 +88,13 @@
 
 - 历史工作区固定为上下两段：上段左侧提交图，右侧检查器再分成「提交详情（上）/ 变更文件（下）」；下段 Diff 面板常驻，未选中文件时显示空状态提示。`RepoWorkspace` 用 `historyView` 判断渲染，`ChangesPanel` 始终挂载并用 `display:none` 隐藏，避免切视图丢草稿。
 - 单击提交只刷新详情与文件列表，`selectedCommitFile` 清空、底部 Diff 显示空状态；双击提交或按 Enter（`RevisionAction = "diff"`）会经 `loadCommit(oid, true)` 自动选中第一个文件并打开 Diff。Esc 优先取消选中文件（面板保持显示），再清对比基准。
-- 同提交刷新时按路径保留已选文件；切到其它提交则清空。`inspectorSize`（宽，右栏右锚定，拖拽方向为 `-delta`）、`inspectorInfoHeight`（详情高）按仓库保存；`historyDiffHeight`（底部 Diff 高）由 `diffPrefs.ts` 全局共享，所有仓库使用同一高度，宽度不设上下限，双击分隔条恢复默认。
+- 同提交刷新时按路径保留已选文件；切到其它提交则清空。`inspectorSize`（宽，右栏右锚定，拖拽方向为 `-delta`）、`inspectorInfoHeight`（详情高）随全局 `UILayout` 全仓库共用；`historyDiffHeight`（底部 Diff 高）由 `diffPrefs.ts` 全局共享，所有仓库使用同一高度，宽度不设上下限，双击分隔条恢复默认。
 - 检查器不再有「详情 / 差异」页签，也没有「移动到底部 / 最大化」按钮；View 菜单只保留显示 / 隐藏检查器与布局预设，三种预设按当前左右面板状态显示选中。底部 Diff 复用 `DiffView` 的单文件模式（`files=[selectedFile]` + `loadFile`），面板常驻，Esc 取消选中文件并显示空状态。
 
 ### 键盘列表与树
 
 - `RevisionGrid` 容器是唯一 Tab 停靠点，行使用 `role="option"` + `aria-activedescendant`；方向键 / Home / End / PgUp / PgDn / Enter 由容器处理，选中变化后滚动保持容器焦点。
-- `ChangesPanel` 每个文件列表是 `role="listbox"`，容器可聚焦；↑/↓/Home/End 预览，Enter 预览，Space 勾选，Shift+F10 / 菜单键打开文件菜单。
+- `ChangesPanel` 每个文件列表是 `role="listbox"`，容器可聚焦；↑/↓/Home/End 预览，Enter 预览，Space 切换行选中，Shift+F10 / 菜单键打开文件菜单。
 - `LeftPanel` 使用 `data-tree-key` + `focusKey` roving tabindex；↑/↓/Home/End 在组标题与行间移动；标签 / worktree 支持 Enter/Space。
 - 分支 / 标签 / Stash / 文件历史弹窗行使用 `ui/listNav.ts` 的方向键移动 + Enter/Space 选择。
 
@@ -124,7 +127,8 @@
 - **统计在后端聚合且按邮箱识别作者**：`stats.rs` 一次 revwalk 输出作者 / 月 / 日 / 周桶，前端只渲染，不要在 IPC 里传全部提交时间戳。日期按 Unix 天（UTC）计算，避免引入时区依赖；作者筛选用邮箱身份键（无邮箱回退 `name:`），用显示名会把同名作者串在一起。
 - **对比基准是 UI 状态**：`compareBase` 不是 Git 状态；Esc 清基准、右键第二提交执行对比后清空、工具栏 chip 可关闭，避免留下看不见的待对比状态。
 - **高亮与历史限量**：Worker 结果按 id 丢弃，超过 5000 行或未知语言跳过；巨型 patch 的换行状态同时用于行与容器，短 patch 的虚拟窗口要 clamp；Blame 2 MiB / 20000 行；工作区使用真实 buffer，不误用 HEAD。
-- **布局与草稿按仓库隔离**：已访问的 RepoWorkspace 与提交面板持久挂载；冲突 / Rebase 草稿保留在会话 maps（含空内容、删除意图、原来源），关闭页签才丢失；不持久化仓库内容草稿。
+- **主界面布局全仓库共用**：`UILayout` 由 `App.tsx` 的 `workspaceLayout` 统一持有并通过 props 传给所有已挂载的 `RepoWorkspace`；左右侧栏 / 检查器宽高、显示开关、变更列表宽度与分割比例、View 显示选项都共用一份并写入 `git-extensions.layout.v3`。切换仓库时不得回退到按仓库键加载，否则左侧边栏会跳动。旧版 `git-extensions.layout.v2:*` 在首次读取时迁移一份并清理。折叠状态与草稿仍按仓库隔离。
+- **布局与草稿状态边界**：已访问的 RepoWorkspace 与提交面板持久挂载；冲突 / Rebase 草稿保留在会话 maps（含空内容、删除意图、原来源），关闭页签才丢失；不持久化仓库内容草稿。
 - **读取去重不是长期缓存**：`api.pendingReads` 只合并同参数在途 Promise，完成 / 失败立即释放；动态 ref 固定到 OID 后才给单文件 loader。
 - **分支目录删除必须基于全量列表**：不能用 `localTree` / `remoteTree` 或 `local.slice(0, refLimit)` 收集，否则过滤词与 200 条分页会漏删 / 误删；按 `prefix + "/"` 匹配（不包含同名叶子分支），本地 / 远程分开，远程排除 `origin/HEAD`。含当前 HEAD 的本地目录禁用整目录删除；确认框列出实际将删除的完整名单。预检结果只用于确认框，最终仍由 `git branch -d/-D` 复核。写操作开始时 `writeInvoke` 会作废同仓库在途读取，删除后刷新不会复用旧结果；删除当前历史过滤的 ref 时必须清空 `leftRef`，否则提交图会用失效 revspec 加载。`origin/HEAD` 是符号引用，`get_branches` 与 ref 标签都应跳过，避免它作为远程分支或额外提交图标签出现。
 - **窄窗布局依赖容器查询，但左右侧栏不设宽度上限**：提交图以 `.workspace-main` 为命名容器隐藏作者 / 日期 / SHA 列，`.rev-refs` 保持自适应宽度并随窄窗收紧上限。不要恢复 `.revision-content min-width:500`。左侧导航（`.left-panel`）、右侧检查器（`.inspector`）与变更文件面板（`.changes-left`）按用户要求移除拖拽夹取与 CSS min/max 上限，宽度完全由拖拽决定（双击分隔条分别恢复 224 / 400 / 420），不要恢复限制。
@@ -132,4 +136,5 @@
 - **DiffView 的 showFileHeader / showStats 分离**：外部已有文件列表时传 `showFileHeader={false}` 隐藏标准路径头与文件列（变更预览、Stash、文件历史），仍可用 `showStats` 显示 +/−；底部 Diff 只有一个文件时保留路径头。Inline 行号在 `renderContent` 渲染，不要只给 Split 加行号。
 - **工具栏响应式不能只隐藏不补位**：四菜单文字标签在 1280px 以下收起；1100px 以下 `.toolbar-overflow` 必须换成真实 `.toolbar-more` 菜单，否则恢复历史 / Stash / 标签 / 子模块入口会静默消失。
 - **View history 列头是网格内 sticky 行**：列头在行虚拟化容器内占 26px 正常流高度，滚动定位要加 `headerH` 偏移；受控列宽时行宽取 `max(列总宽, 可视宽 - 图宽)`，列总宽超出时横向滚动。列头单元格必须 `overflow: visible`，否则会裁掉右侧的拖拽热区。分栏与列宽统一存 `git-extensions.history-layout.v1`，改保存字段时保持范围校验。
-- **变更列表目录行是按钮**：全局 `button` 规则会 `justify-content: center`，目录行必须显式 `flex-start`，并用 14px 占位对齐文件行的状态字母列；复选框宽度也固定为 13px，否则目录 / 文件与各层级缩进会错位。行选中（高亮）与勾选框是两套状态：Ctrl+A / Ctrl+点击 / Shift+点击只改行选中，批量按钮取两者并集；列表行必须 `user-select: none`，否则 Shift+点击会触发浏览器文本选择。`rangeSelection` 只按当前显示顺序取范围。
+- **变更列表目录行是按钮**：全局 `button` 规则会 `justify-content: center`，目录行必须显式 `flex-start`；目录行与文件行分别复用 `ui/FileTree.tsx` 的 `TreeIndents` / `TreeDisclosure` / `TreeFolderIcon` 与统一 CSS（`.file-tree-dir`、`.tree-indents`、`.tree-folder-icon`），不要恢复勾选框或按层级写死 `paddingLeft`。文件行用 `viewState.ts::fileRowIndent` 在父目录基础上再缩进一级（根级文件除外），让文件图标落在目录图标之后。行选中是唯一批量范围：Ctrl+A / Ctrl+点击 / Shift+点击 / Space 都只改行选中，批量按钮直接按选中集合操作；列表行必须 `user-select: none`，否则 Shift+点击会触发浏览器文本选择。`rangeSelection` 只按当前显示顺序取范围，目录树模式下传入的是实际可见的文件行（折叠目录下的文件不参与）。
+- **文件列表视图切换必须共用同一份状态与组件**：`ChangesPanel`、`CommitFilesPanel`、`DiffView` 都使用 `FileListViewControl` + `changesViewMode.ts`（`useChangesViewMode`），菜单与图标只维护一处；模式在所有仓库、主窗口、提交窗口与 Diff 文件列之间共享并通过订阅 / storage 事件同步。不要在任一组件里退回本地 `useState`、文字切换按钮或按仓库键，否则同一界面内的文件列表会显示成不同模式。

@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { useRepoBusy } from "../useRepoBusy";
+import { useRemoteProgress } from "../remoteProgress";
 import type { BranchInfo, PullMode, RemoteInfo } from "../types";
 import Dialog from "../ui/Dialog";
 import InlineError from "../ui/InlineError";
+import OperationProgress from "./OperationProgress";
 
 interface Props {
   repoPath: string;
@@ -27,6 +29,9 @@ export default function PullDialog(props: Props) {
   const [remoteBranch, setRemoteBranch] = useState("");
   const [error, setError] = useState("");
   const [localBusy, setBusy] = useState(false);
+  const [phase, setPhase] = useState<"idle" | "running" | "done" | "error">("idle");
+  const [output, setOutput] = useState("");
+  const { lines, percent, begin, reset } = useRemoteProgress();
   const repoBusy = useRepoBusy(props.repoPath);
   const busy = localBusy || repoBusy;
 
@@ -57,14 +62,16 @@ export default function PullDialog(props: Props) {
       setError(fetchOnly ? "请选择远程。" : "请选择远程和远程分支。");
       return;
     }
-    setBusy(true); setError("");
+    setBusy(true); setError(""); setOutput(""); setPhase("running");
+    const operationId = begin();
     try {
       const explicitRemote = source === "remote" ? remote : undefined;
       const explicitBranch = source === "remote" ? branchName : undefined;
-      const out = await api.pull(props.repoPath, mode, autostash, explicitRemote, explicitBranch, fetchOnly, prune, tagsMode);
+      const out = await api.pullWithProgress(props.repoPath, mode, autostash, explicitRemote, explicitBranch, prune, tagsMode, operationId, fetchOnly);
+      setOutput(out);
       props.onNotify("success", fetchOnly ? "Fetch 完成" : "Pull 完成", out);
       props.onChanged();
-      props.onClose();
+      setPhase("done");
     } catch (e) {
       const details = String(e);
       const state = await api.getOperationState(props.repoPath).catch(() => null);
@@ -76,25 +83,35 @@ export default function PullDialog(props: Props) {
         return;
       }
       setError(details);
+      setPhase("error");
       props.onNotify("error", fetchOnly ? "Fetch 失败" : "Pull 失败", details);
+    } finally {
       setBusy(false);
     }
   };
+
+  const command = `${fetchOnly ? "git fetch" : "git pull"} --progress${!fetchOnly && mode === "rebase" ? " --rebase" : ""}${!fetchOnly && mode === "ff-only" ? " --ff-only" : ""}${!fetchOnly && mode === "no-ff" ? " --no-ff" : ""}${autostash ? " --autostash" : ""}${prune ? " --prune" : ""}${tagsMode === "all" ? " --tags" : tagsMode === "none" ? " --no-tags" : ""}${source === "remote" && remote ? ` ${remote}` : ""}${source === "remote" && !fetchOnly && branchName ? ` ${branchName}` : ""}`;
+
+  const resetRun = () => { setPhase("idle"); setError(""); setOutput(""); reset(); };
 
   return (
     <Dialog
       title={`Pull 选项 (${props.headBranch ?? "当前分支"})`}
       busy={busy}
       onClose={props.onClose}
-      footer={<>
+      footer={phase === "idle" ? <>
         <button disabled={busy} onClick={props.onClose}>取消</button>
         <button className="primary" disabled={busy} onClick={() => void runPull()}>
           {busy ? "正在执行…" : fetchOnly ? "执行 Fetch" : "执行 Pull"}
         </button>
+      </> : busy ? <button disabled>{fetchOnly ? "Fetch 中…" : "Pull 中…"}</button> : <>
+        <button onClick={resetRun}>返回选项</button>
+        <button className="primary" onClick={props.onClose}>关闭</button>
       </>}
     >
-      {error && <InlineError message={error} />}
-      <div className="dialog-form">
+      {phase === "idle" ? <>
+        {error && <InlineError message={error} />}
+        <div className="dialog-form">
         <label>
           <span>拉取来源</span>
           <select aria-label="拉取来源" disabled={busy || fetchOnly} value={source} onChange={(e) => setSource(e.target.value as "upstream" | "remote")}>
@@ -142,6 +159,15 @@ export default function PullDialog(props: Props) {
           </select>
         </label>
       </div>
+      </> : <OperationProgress
+        phase={phase}
+        label={phase === "running" ? (fetchOnly ? "正在 Fetch…" : "正在 Pull…") : phase === "done" ? (fetchOnly ? "Fetch 完成" : "Pull 完成") : "操作失败"}
+        command={command}
+        percent={percent}
+        lines={lines}
+        output={output}
+        error={phase === "error" ? error : undefined}
+      />}
     </Dialog>
   );
 }

@@ -262,6 +262,14 @@ export function buildFileTreeRows<T>(
   return result;
 }
 
+/**
+ * 目录树中文件行的显示缩进：位于目录内的文件（含子目录）比同层目录行再深一级，
+ * 让文件图标落在父目录图标之后；根级文件保持 0。只影响显示，不改变树构建的 depth 语义。
+ */
+export function fileRowIndent(depth: number): number {
+  return depth > 0 ? depth + 1 : 0;
+}
+
 export interface BranchTreeFolder {
   kind: "folder";
   name: string;

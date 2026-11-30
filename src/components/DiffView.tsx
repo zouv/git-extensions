@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { MouseEvent as ReactMouseEvent } from "react";
 import type { FileDiff } from "../types";
 import {
-  buildFileTreeRows, buildInlineRows, buildSplitRows, diffWindow, isHunkRow,
+  buildFileTreeRows, buildInlineRows, buildSplitRows, diffWindow, fileRowIndent, isHunkRow,
   parsePatch, selectedFileIndex,
 } from "../viewState";
 import type { FileTreeRow, InlineRow, PatchLine, SplitRow } from "../viewState";
@@ -10,8 +10,10 @@ import { getDiffPrefs, setDiffPrefs, subscribeDiffPrefs, updateDiffPrefs } from 
 import type { DiffMode } from "../diffPrefs";
 import { languageForPath } from "../languages";
 import type { HighlightResponse } from "../highlight.worker";
+import FileListViewControl, { useChangesViewMode } from "./FileListViewControl";
 import ContextMenu from "../ui/ContextMenu";
 import Icon from "../ui/Icon";
+import { splitFilePath, TreeDisclosure, TreeFolderIcon, TreeIndents } from "../ui/FileTree";
 
 const LINE_H = 20;
 const MAX_HIGHLIGHT_LINES = 5000;
@@ -54,7 +56,7 @@ export default function DiffView({ files, loading, highlightEnabled = true, onFi
   const [lineMenu, setLineMenu] = useState<LineMenu | null>(null);
   const [highlight, setHighlight] = useState<Map<number, string>>(new Map());
   const [fileFilter, setFileFilter] = useState("");
-  const [listMode, setListMode] = useState<"list" | "tree">("list");
+  const viewMode = useChangesViewMode();
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [expandedFolds, setExpandedFolds] = useState<Set<string>>(new Set());
   const [activeHunk, setActiveHunk] = useState(-1);
@@ -142,9 +144,9 @@ export default function DiffView({ files, loading, highlightEnabled = true, onFi
   }, [fileFilter, files]);
 
   const rows = useMemo<DisplayRow[]>(() => {
-    if (listMode === "list") return filteredEntries.map(({ file: entry, index }) => ({ kind: "file", value: entry, index, depth: 0 }));
+    if (viewMode !== "tree") return filteredEntries.map(({ file: entry, index }) => ({ kind: "file", value: entry, index, depth: 0 }));
     return buildFileTreeRows(filteredEntries.map(({ file: entry, index }) => ({ path: entry.path, index, value: entry })), collapsed);
-  }, [collapsed, filteredEntries, listMode]);
+  }, [collapsed, filteredEntries, viewMode]);
 
   const { start, end } = diffWindow(displayRows.length, scrollTop, viewportH, LINE_H);
   useEffect(() => {
@@ -350,7 +352,7 @@ export default function DiffView({ files, loading, highlightEnabled = true, onFi
           <div className="diff-file-column">
             <div className="diff-file-header">
               <span>文件 ({filteredEntries.length}{hiddenFiles > 0 ? `/${files.length}` : ""})</span>
-              <button className={`text-toggle${listMode === "tree" ? " active" : ""}`} title="切换文件列表 / 目录树" onClick={() => setListMode(listMode === "list" ? "tree" : "list")}>{listMode === "list" ? "目录树" : "列表"}</button>
+              <FileListViewControl />
             </div>
             <div className="diff-file-filter">
               <Icon name="search" size={13} />
@@ -359,29 +361,42 @@ export default function DiffView({ files, loading, highlightEnabled = true, onFi
             </div>
             {hiddenFiles > 0 && <div className="diff-file-note">仅显示前 {MAX_FILE_ROWS} 个匹配文件，请继续输入以缩小范围。</div>}
             <div className="diff-file-list" role="listbox" aria-label="差异文件">
-              {rows.map((row) => row.kind === "dir" ? (
-                <button className="diff-directory" key={`dir-${row.path}`} style={{ paddingLeft: 8 + row.depth * 14 }} onClick={() => setCollapsed((prev) => { const next = new Set(prev); if (next.has(row.path)) next.delete(row.path); else next.add(row.path); return next; })}><Icon name={collapsed.has(row.path) ? "folder" : "chevron-down"} size={13} /><span>{row.path.split("/").pop()}</span></button>
-              ) : (
-                <div
-                  key={`${row.value.path}-${row.index}`}
-                  className={`diff-file-item${row.index === selected ? " selected" : ""}`}
-                  style={{ paddingLeft: 8 + row.depth * 14 }}
-                  data-file-index={row.index}
-                  role="option"
-                  aria-selected={row.index === selected}
-                  tabIndex={row.index === selected ? 0 : -1}
-                  title={row.value.oldPath ? `${row.value.oldPath} → ${row.value.path}` : row.value.path}
-                  onClick={() => selectFile(row.index)}
-                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectFile(row.index); } else if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); const visible = rows.filter((r): r is Extract<DisplayRow, { kind: "file" }> => r.kind === "file"); const current = visible.findIndex((r) => r.index === selected); const next = visible[Math.max(0, Math.min(visible.length - 1, current + (e.key === "ArrowDown" ? 1 : -1)))]?.index ?? selected; selectFile(next); (e.currentTarget.parentElement?.querySelector(`[data-file-index="${next}"]`) as HTMLElement | null)?.focus(); } }}
-                  onContextMenu={(e) => {
-                    if (!onFileAction) return;
-                    e.preventDefault(); selectFile(row.index); setMenu({ x: e.clientX, y: e.clientY, file: row.value });
-                  }}
-                >
-                  <span className={`file-status status-${row.value.status}`}>{row.value.status[0].toUpperCase()}</span>
-                  <span className="file-path">{listMode === "tree" ? row.value.path.split("/").pop() : row.value.path}</span>
-                </div>
-              ))}
+              {rows.map((row) => {
+                if (row.kind === "dir") {
+                  const folded = collapsed.has(row.path);
+                  return (
+                    <button className="diff-directory file-tree-dir" key={`dir-${row.path}`} title={row.path} onClick={() => setCollapsed((prev) => { const next = new Set(prev); if (next.has(row.path)) next.delete(row.path); else next.add(row.path); return next; })}>
+                      <TreeIndents depth={row.depth} />
+                      <TreeDisclosure folded={folded} />
+                      <TreeFolderIcon folded={folded} />
+                      <span className="tree-dir-name">{row.path.split("/").pop()}</span>
+                    </button>
+                  );
+                }
+                const { name, dir } = splitFilePath(row.value.path);
+                return (
+                  <div
+                    key={`${row.value.path}-${row.index}`}
+                    className={`diff-file-item mode-${viewMode}${row.index === selected ? " selected" : ""}`}
+                    data-file-index={row.index}
+                    role="option"
+                    aria-selected={row.index === selected}
+                    tabIndex={row.index === selected ? 0 : -1}
+                    title={row.value.oldPath ? `${row.value.oldPath} → ${row.value.path}` : row.value.path}
+                    onClick={() => selectFile(row.index)}
+                    onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectFile(row.index); } else if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); const visible = rows.filter((r): r is Extract<DisplayRow, { kind: "file" }> => r.kind === "file"); const current = visible.findIndex((r) => r.index === selected); const next = visible[Math.max(0, Math.min(visible.length - 1, current + (e.key === "ArrowDown" ? 1 : -1)))]?.index ?? selected; selectFile(next); (e.currentTarget.parentElement?.querySelector(`[data-file-index="${next}"]`) as HTMLElement | null)?.focus(); } }}
+                    onContextMenu={(e) => {
+                      if (!onFileAction) return;
+                      e.preventDefault(); selectFile(row.index); setMenu({ x: e.clientX, y: e.clientY, file: row.value });
+                    }}
+                  >
+                    <TreeIndents depth={fileRowIndent(row.depth)} />
+                    <span className={`file-status status-${row.value.status}`}>{row.value.status[0].toUpperCase()}</span>
+                    <span className="file-path">{viewMode === "path" ? row.value.path : name}</span>
+                    {viewMode === "file-dir" && dir && <span className="file-dir">{dir}</span>}
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}

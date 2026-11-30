@@ -1,8 +1,9 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { FileDiff } from "../types";
-import { buildFileTreeRows } from "../viewState";
-import Icon from "../ui/Icon";
+import { buildFileTreeRows, fileRowIndent } from "../viewState";
+import FileListViewControl, { useChangesViewMode } from "./FileListViewControl";
+import { splitFilePath, TreeDisclosure, TreeFolderIcon, TreeIndents } from "../ui/FileTree";
 
 interface Props {
   files: FileDiff[];
@@ -15,16 +16,16 @@ interface Props {
 const optionId = (path: string) => `commit-file-option-${encodeURIComponent(path)}`;
 const MAX_ROWS = 500;
 
-/** 提交详情下方的变更文件列表：列表 / 文件树切换，与底部 Diff 面板联动，上下键 / Enter 选择。 */
+/** 提交详情下方的变更文件列表：三种视图切换，与底部 Diff 面板联动，上下键 / Enter 选择。 */
 export default function CommitFilesPanel({ files, selectedPath, loading = false, emptyLabel = "该提交没有文件变更", onSelect }: Props) {
   const listRef = useRef<HTMLDivElement>(null);
-  const [treeMode, setTreeMode] = useState(false);
+  const viewMode = useChangesViewMode();
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set());
   const visibleFiles = useMemo(() => files.length > MAX_ROWS ? files.slice(0, MAX_ROWS) : files, [files]);
-  const rows = useMemo(() => treeMode
+  const rows = useMemo(() => viewMode === "tree"
     ? buildFileTreeRows(visibleFiles.map((file, index) => ({ path: file.path, index, value: file })), collapsedFolders)
     : visibleFiles.map((file, index) => ({ kind: "file" as const, value: file, index, depth: 0 })),
-  [collapsedFolders, treeMode, visibleFiles]);
+  [collapsedFolders, viewMode, visibleFiles]);
   const fileRows = useMemo(() => rows.filter((row) => row.kind === "file"), [rows]);
   const select = useCallback((file: FileDiff) => {
     onSelect(file);
@@ -59,7 +60,7 @@ export default function CommitFilesPanel({ files, selectedPath, loading = false,
     <div className="commit-files">
       <div className="commit-files-header">
         <span>变更文件 ({files.length})</span>
-        <button type="button" className={`text-toggle${treeMode ? " active" : ""}`} title="切换列表 / 文件树" aria-pressed={treeMode} onClick={() => setTreeMode((value) => !value)}>{treeMode ? "列表" : "目录树"}</button>
+        <FileListViewControl />
       </div>
       {files.length > MAX_ROWS && <div className="diff-file-note">仅显示前 {MAX_ROWS} 个文件。</div>}
       <div
@@ -80,32 +81,36 @@ export default function CommitFilesPanel({ files, selectedPath, loading = false,
               <button
                 type="button"
                 key={`dir-${row.path}`}
-                className="commit-file-dir"
-                style={{ paddingLeft: 8 + row.depth * 14 }}
+                className="commit-file-dir file-tree-dir"
                 aria-expanded={!isCollapsed}
+                title={row.path}
                 onClick={() => toggleFolder(row.path)}
               >
-                <Icon name={isCollapsed ? "folder" : "chevron-down"} size={12} />
-                <span>{row.path.split("/").pop()}</span>
+                <TreeIndents depth={row.depth} />
+                <TreeDisclosure folded={isCollapsed} />
+                <TreeFolderIcon folded={isCollapsed} />
+                <span className="tree-dir-name">{row.path.split("/").pop()}</span>
               </button>
             );
           }
           const file = row.value;
           const selected = file.path === selectedPath;
+          const { name, dir } = splitFilePath(file.path);
           return (
             <div
               key={`${file.oldPath ?? ""}->${file.path}`}
               id={optionId(file.path)}
-              className={`commit-file-item${selected ? " selected" : ""}`}
-              style={treeMode ? { paddingLeft: 8 + row.depth * 14 } : undefined}
+              className={`commit-file-item mode-${viewMode}${selected ? " selected" : ""}`}
               role="option"
               aria-selected={selected}
               tabIndex={-1}
               title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
               onClick={() => select(file)}
             >
+              <TreeIndents depth={fileRowIndent(row.depth)} />
               <span className={`file-status status-${file.status}`}>{file.status === "conflicted" ? "!" : file.status[0].toUpperCase()}</span>
-              <span className="file-path">{treeMode ? file.path.split("/").pop() : file.path}</span>
+              <span className="file-path">{viewMode === "path" ? file.path : name}</span>
+              {viewMode === "file-dir" && dir && <span className="file-dir">{dir}</span>}
             </div>
           );
         })}

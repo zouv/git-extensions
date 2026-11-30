@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import { api, formatDate } from "../api";
 import { useRepoBusy } from "../useRepoBusy";
+import { useRemoteProgress } from "../remoteProgress";
 import type { PushInfo, UnpushedCommits } from "../types";
 import Dialog from "../ui/Dialog";
 import InlineError from "../ui/InlineError";
 import CommitContentDialog from "./CommitContentDialog";
+import OperationProgress from "./OperationProgress";
 import { useDirtyClose } from "../ui/useDirtyClose";
 import { useConfirm } from "../ui/Confirm";
 
@@ -32,9 +34,12 @@ export default function PushDialog(props: Props) {
   const [commitsLoading, setCommitsLoading] = useState(false);
   const [commitsError, setCommitsError] = useState("");
   const [viewOid, setViewOid] = useState<string | null>(null);
+  const [phase, setPhase] = useState<"idle" | "running" | "done" | "error">("idle");
+  const [output, setOutput] = useState("");
+  const { lines, percent, begin, reset } = useRemoteProgress();
   const confirm = useConfirm();
   const dirty = !!info && (!info.hasUpstream && (remote !== "" || target !== info.branch) || forceWithLease || forcePush || pushTags || recurseSubmodules);
-  const close = useDirtyClose(dirty, busy, props.onClose);
+  const close = useDirtyClose(dirty && phase === "idle", busy, props.onClose);
 
   useEffect(() => {
     let alive = true;
@@ -83,9 +88,10 @@ export default function PushDialog(props: Props) {
       });
       if (!ok) return;
     }
-    setBusy(true); setError("");
+    setBusy(true); setError(""); setOutput(""); setPhase("running");
+    const operationId = begin();
     try {
-      await api.push(
+      const out = await api.pushWithProgress(
         props.repoPath,
         info.hasUpstream ? undefined : remote,
         info.hasUpstream ? undefined : target.trim(),
@@ -94,21 +100,32 @@ export default function PushDialog(props: Props) {
         pushTags,
         forcePush,
         recurseSubmodules,
+        false,
+        operationId,
       );
-      props.onNotify("success", "Push 完成");
-      props.onChanged(); props.onClose();
+      setOutput(out);
+      props.onNotify("success", "Push 完成", out || undefined);
+      props.onChanged();
+      setPhase("done");
     } catch (e) {
       setError(String(e));
+      setPhase("error");
       props.onNotify("error", "Push 失败，未自动更换远程", String(e));
     } finally { setBusy(false); }
   };
 
-  return <Dialog title="推送提交" wide busy={busy} onClose={close} footer={<>
+  const command = info ? `git push --progress --verbose${forcePush ? " --force" : forceWithLease ? " --force-with-lease" : ""}${pushTags ? " --tags" : ""}${recurseSubmodules ? " --recurse-submodules=check" : ""}${!info.hasUpstream ? ` --set-upstream -- ${remote} ${info.branchRef}:refs/heads/${target.trim()}` : ""}` : "";
+  const resetRun = () => { setPhase("idle"); setError(""); setOutput(""); reset(); };
+
+  return <Dialog title="推送提交" wide busy={busy} onClose={close} footer={phase === "idle" ? <>
     <button disabled={busy} onClick={close}>取消</button>
     <button className={forcePush || forceWithLease ? "danger-button" : "primary"} disabled={busy || loading || !info || (!info.hasUpstream && (!remote || !target.trim()))} onClick={() => void push()}>{busy ? "推送中…" : info?.hasUpstream ? (forcePush ? "Force Push" : forceWithLease ? "Force Push (with lease)" : "Push") : "推送并建立 upstream"}</button>
+  </> : busy ? <button disabled>推送中…</button> : <>
+    <button onClick={resetRun}>返回选项</button>
+    <button className="primary" onClick={props.onClose}>关闭</button>
   </>}>
     {loading && <p className="panel-hint">正在读取推送配置…</p>}
-    {info && <div className="push-options">
+    {phase === "idle" && info && <div className="push-options">
       <p>本地分支：<strong>{info.branch}</strong> · <code>{info.headOid.slice(0, 10)}</code></p>
       {info.hasUpstream ? <>
         <p>Upstream：<strong>{info.upstream}</strong></p>
@@ -171,7 +188,16 @@ export default function PushDialog(props: Props) {
         </label>
       </div>
     </div>}
-    {error && <pre className="push-error" role="alert">{error}</pre>}
+    {phase !== "idle" && <OperationProgress
+      phase={phase}
+      label={phase === "running" ? "正在 Push…" : phase === "done" ? "Push 完成" : "Push 失败"}
+      command={command}
+      percent={percent}
+      lines={lines}
+      output={output}
+      error={phase === "error" ? error : undefined}
+    />}
+    {phase === "idle" && error && <pre className="push-error" role="alert">{error}</pre>}
     {viewOid && <CommitContentDialog repoPath={props.repoPath} oid={viewOid} onClose={() => setViewOid(null)} />}
   </Dialog>;
 }
