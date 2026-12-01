@@ -11,6 +11,7 @@ import type { AppSettings, GridDisplayOptions, UILayout } from "./settings";
 import { resetLayout } from "./settings";
 import { getDiffPanelHeight, setDiffPrefs, subscribeDiffPrefs, updateDiffPrefs } from "./diffPrefs";
 import type { SessionMeta } from "./components/RepositoryTabs";
+import { getTabStatusSnapshot, publishTabStatus, subscribeRepoRefresh, subscribeTabStatus } from "./tabStatus";
 import Toolbar from "./components/Toolbar";
 import LeftPanel from "./components/LeftPanel";
 import RevisionGrid from "./components/RevisionGrid";
@@ -89,6 +90,8 @@ export default function RepoWorkspace(props: Props) {
   const [commitError, setCommitError] = useState("");
   const [auxError, setAuxError] = useState("");
   const [status, setStatus] = useState<StatusSnapshot>(EMPTY_STATUS);
+  /** 完整 status 是否已到；未到时先用页签摘要里的计数，避免打开 / 切页签时数量从 0 开始。 */
+  const [statusLoaded, setStatusLoaded] = useState(false);
   const [branches, setBranches] = useState<BranchInfo[]>([]);
   const [aheadBehind, setAheadBehind] = useState<AheadBehind | null>(null);
   const [tags, setTags] = useState<TagInfo[]>([]);
@@ -159,6 +162,13 @@ export default function RepoWorkspace(props: Props) {
   const busyRef = useRef(false);
   const branchDeleteFlow = useRef(false);
   const pollingRef = useRef(false);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  // status 与 refs 各自一个代际号与合并队列：status 先返回就先显示，不被辅助读取拖住。
+  const statusSequence = useRef(0);
+  const statusQueue = useRef({ running: false, pending: false });
+  const auxSequence = useRef(0);
+  const auxQueue = useRef({ running: false, pending: false, full: false });
   const settingsRef = useRef(settings);
   const leftRefRef = useRef<string | null>(leftRef);
   const selectedOidsRef = useRef<string[]>([]);
@@ -197,7 +207,7 @@ export default function RepoWorkspace(props: Props) {
       if (batch.done) setLogLoading(false);
     });
     logListenReadyRef.current = unlisten;
-    return () => { void api.cancelLog(repo.path, requestIdRef.current); requestIdRef.current = 0; selectionRef.current++; auxSequence.current++; auxPending.current.requested = null; void unlisten.then((fn) => fn()); };
+    return () => { void api.cancelLog(repo.path, requestIdRef.current); requestIdRef.current = 0; selectionRef.current++; statusSequence.current++; auxSequence.current++; statusQueue.current.pending = false; auxQueue.current.pending = false; void unlisten.then((fn) => fn()); };
   }, [repo.path]);
 
   const loadCommit = useCallback((oid: string, openDiff = false) => {
@@ -252,57 +262,118 @@ export default function RepoWorkspace(props: Props) {
     return files.find((f) => f.path === file.path || f.oldPath === file.path) ?? null;
   }, [repo.path, commit]);
 
-  const auxSequence = useRef(0);
-  const auxPending = useRef<{ running: boolean; requested: "all" | "worktree" | null }>({ running: false, requested: null });
   const [worktreeVersion, setWorktreeVersion] = useState(0);
-  const refreshAux = useCallback((scope: "all" | "worktree" = "all") => {
-    const queue = auxPending.current;
-    auxSequence.current++;
-    queue.requested = queue.requested === "all" || scope === "all" ? "all" : "worktree";
+
+  /** 只刷新工作区状态：最快的读取先返回、先显示，不等待分支 / 子模块等辅助数据。 */
+  const refreshStatus = useCallback(() => {
+    statusSequence.current += 1;
+    const queue = statusQueue.current;
+    queue.pending = true;
     if (queue.running) return;
     queue.running = true;
     void (async () => {
       try {
-        while (queue.requested) {
-          const next = queue.requested; queue.requested = null;
+        while (queue.pending) {
+          queue.pending = false;
+          const id = statusSequence.current;
+          const statusRead = api.getStatus(repo.path).then((snapshot) => {
+            if (id !== statusSequence.current) return;
+            setAuxError("");
+            setStatus(snapshot);
+            setWorktreeVersion((n) => n + 1);
+            setStatusLoaded(true);
+            const conflicted = snapshot.unstaged.filter((entry) => entry.status === "conflicted").length;
+            publishTabStatus(repo.path, {
+              staged: snapshot.staged.length,
+              unstaged: snapshot.unstaged.length,
+              conflicted,
+            });
+          }).catch((error) => {
+            if (id !== statusSequence.current) return;
+            const details = String(error);
+            setMessage(details);
+            setAuxError(details);
+          });
+          // 冲突状态不阻塞工作区计数；读取失败保留上次结果，下次轮询重试。
+          const operationRead = api.getOperationState(repo.path).then((state) => {
+            if (id === statusSequence.current) setOperation(state);
+          }).catch(() => undefined);
+          await Promise.all([statusRead, operationRead]);
+        }
+      } finally {
+        queue.running = false;
+      }
+    })();
+  }, [repo.path]);
+
+  /** 刷新分支 / 标签 / ahead-behind / 子模块 / 工作树。full=false 时跳过不常变的辅助项。 */
+  const refreshRefs = useCallback((full = true) => {
+    auxSequence.current += 1;
+    const queue = auxQueue.current;
+    queue.pending = true;
+    queue.full = queue.full || full;
+    if (queue.running) return;
+    queue.running = true;
+    void (async () => {
+      try {
+        while (queue.pending) {
+          queue.pending = false;
+          const runFull = queue.full;
+          queue.full = false;
           const id = auxSequence.current;
           try {
-            const [snapshot, state, refs, ahead, tagRefs, info, moduleRefs, worktreeRefs] = await Promise.all([
-              api.getStatus(repo.path), api.getOperationState(repo.path),
-              next === "all" ? api.getBranches(repo.path) : Promise.resolve(null),
-              next === "all" ? api.getAheadBehind(repo.path) : Promise.resolve(null),
-              next === "all" ? api.tagList(repo.path) : Promise.resolve(null),
-              next === "all" ? api.openRepo(repo.path) : Promise.resolve(null),
-              next === "all" ? api.submoduleList(repo.path).catch(() => null) : Promise.resolve(null),
-              next === "all" ? api.worktreeList(repo.path).catch(() => null) : Promise.resolve(null),
+            const [refs, ahead, tagRefs, info, moduleRefs, worktreeRefs] = await Promise.all([
+              api.getBranches(repo.path), api.getAheadBehind(repo.path), api.tagList(repo.path), api.openRepo(repo.path),
+              runFull ? api.submoduleList(repo.path).catch(() => null) : Promise.resolve(null),
+              runFull ? api.worktreeList(repo.path).catch(() => null) : Promise.resolve(null),
             ]);
             if (id !== auxSequence.current) continue;
             setAuxError("");
-            setStatus(snapshot); setOperation(state); setWorktreeVersion((n) => n + 1);
-            if (refs) {
-              setBranches(refs); const head = refs.find((b) => b.isHead);
-              headOidRef.current = info?.headOid ?? head?.oid ?? ""; headNameRef.current = info?.headBranch ?? head?.name ?? "";
-              refsFingerprint.current = JSON.stringify([refs, tagRefs]);
-              setAheadBehind(ahead);
+            setBranches(refs);
+            const head = refs.find((branch) => branch.isHead);
+            headOidRef.current = info?.headOid ?? head?.oid ?? "";
+            headNameRef.current = info?.headBranch ?? head?.name ?? "";
+            refsFingerprint.current = JSON.stringify([refs, tagRefs]);
+            setAheadBehind(ahead);
+            setTags(tagRefs);
+            if (info) setRepoInfo(info);
+            if (moduleRefs) setSubmodules(moduleRefs);
+            if (worktreeRefs) setWorktrees(worktreeRefs);
+            publishTabStatus(repo.path, {
+              ahead: ahead?.ahead ?? 0,
+              behind: ahead?.behind ?? 0,
+              hasUpstream: !!ahead,
+              upstreamResolved: !!ahead,
+              headBranch: info?.headBranch ?? head?.name ?? null,
+              refsKnown: true,
+            });
+          } catch (error) {
+            if (id === auxSequence.current) {
+              const details = String(error);
+              setMessage(details);
+              setAuxError(details);
             }
-            if (tagRefs) setTags(tagRefs); if (info) setRepoInfo(info);
-            if (moduleRefs) setSubmodules(moduleRefs); if (worktreeRefs) setWorktrees(worktreeRefs);
-          } catch (e) { if (id === auxSequence.current) { const details = String(e); setMessage(details); setAuxError(details); } }
+          }
         }
-      } finally { queue.running = false; setInitialAuxLoaded(true); }
+      } finally {
+        queue.running = false;
+        setInitialAuxLoaded(true);
+      }
     })();
   }, [repo.path]);
-  const refreshWorktree = useCallback(() => refreshAux("worktree"), [refreshAux]);
+  const refreshWorktree = refreshStatus;
 
   const refreshAll = useCallback(() => {
+    // 顺序：工作区状态 → 提交日志 → 辅助 refs；既让“本地变更”先出现，也不让辅助读取挡住提交图。
+    refreshStatus();
     const id = nextLogRequestId();
     requestIdRef.current = id;
     setRevisions([]); setLogLoading(true); setLogError("");
     startLogWhenReady(id, leftRefRef.current);
-    refreshAux();
+    refreshRefs(true);
     const selected = selectedOidsRef.current[selectedOidsRef.current.length - 1];
     if (selected) loadCommit(selected);
-  }, [loadCommit, refreshAux, startLogWhenReady]);
+  }, [loadCommit, refreshRefs, refreshStatus, startLogWhenReady]);
 
   useEffect(() => { refreshAll(); }, []); // 每个挂载的仓库会话独立加载
   const previousMax = useRef(settings.maxLogCount);
@@ -326,26 +397,69 @@ export default function RepoWorkspace(props: Props) {
   }, []);
 
   const pollOnce = useCallback(async () => {
-    if (pollingRef.current || auxPending.current.running || busyRef.current || getRepoOperation(repo.path) || document.visibilityState !== "visible") return;
+    if (pollingRef.current || statusQueue.current.running || auxQueue.current.running || busyRef.current || getRepoOperation(repo.path) || document.visibilityState !== "visible") return;
     pollingRef.current = true;
-    const generation = auxSequence.current;
+    const statusId = ++statusSequence.current;
+    const refsId = ++auxSequence.current;
+    const statusRead = (async () => {
+      const statusPromise = api.getStatus(repo.path).then((snapshot) => {
+        if (statusId !== statusSequence.current || getRepoOperation(repo.path)) return;
+        setAuxError("");
+        setStatus(snapshot);
+        setWorktreeVersion((n) => n + 1);
+        setStatusLoaded(true);
+        const conflicted = snapshot.unstaged.filter((entry) => entry.status === "conflicted").length;
+        publishTabStatus(repo.path, {
+          staged: snapshot.staged.length,
+          unstaged: snapshot.unstaged.length,
+          conflicted,
+        });
+      }).catch(() => {
+        if (statusId === statusSequence.current) setAuxError("自动刷新失败，当前显示的是上次成功读取的结果");
+      });
+      const operationPromise = api.getOperationState(repo.path).then((nextOperation) => {
+        if (statusId === statusSequence.current) setOperation(nextOperation);
+      }).catch(() => undefined);
+      await Promise.all([statusPromise, operationPromise]);
+    })();
+    const refsRead = (async () => {
+      try {
+        const [nextBranches, nextTags, nextInfo, nextAhead] = await Promise.all([
+          api.getBranches(repo.path), api.tagList(repo.path), api.openRepo(repo.path), api.getAheadBehind(repo.path),
+        ]);
+        if (refsId !== auxSequence.current || getRepoOperation(repo.path)) return;
+        const fingerprint = JSON.stringify([nextBranches, nextTags]);
+        if ((nextInfo.headOid ?? "") !== headOidRef.current || (nextInfo.headBranch ?? "") !== headNameRef.current || fingerprint !== refsFingerprint.current) {
+          refreshAll();
+          return;
+        }
+        setBranches(nextBranches);
+        setTags(nextTags);
+        setRepoInfo(nextInfo);
+        setAheadBehind(nextAhead);
+        publishTabStatus(repo.path, {
+          ahead: nextAhead?.ahead ?? 0,
+          behind: nextAhead?.behind ?? 0,
+          hasUpstream: !!nextAhead,
+          upstreamResolved: !!nextAhead,
+          headBranch: nextInfo.headBranch ?? nextBranches.find((branch) => branch.isHead)?.name ?? null,
+          refsKnown: true,
+        });
+      } catch {
+        if (refsId === auxSequence.current) setAuxError("自动刷新失败，当前显示的是上次成功读取的结果");
+      }
+    })();
     try {
-      const [snapshot, nextOperation, nextBranches, nextTags, nextInfo, nextAhead] = await Promise.all([
-        api.getStatus(repo.path), api.getOperationState(repo.path), api.getBranches(repo.path),
-        api.tagList(repo.path), api.openRepo(repo.path), api.getAheadBehind(repo.path),
-      ]);
-      if (generation !== auxSequence.current || getRepoOperation(repo.path)) return;
-      setAuxError("");
-      setStatus(snapshot); setWorktreeVersion((n) => n + 1); setOperation(nextOperation);
-      const fingerprint = JSON.stringify([nextBranches, nextTags]);
-      if ((nextInfo.headOid ?? "") !== headOidRef.current || (nextInfo.headBranch ?? "") !== headNameRef.current || fingerprint !== refsFingerprint.current) refreshAll();
-      else { setBranches(nextBranches); setTags(nextTags); setRepoInfo(nextInfo); setAheadBehind(nextAhead); }
-    } catch {
-      setAuxError("自动刷新失败，当前显示的是上次成功读取的结果");
+      await Promise.all([statusRead, refsRead]);
     } finally {
       pollingRef.current = false;
     }
   }, [refreshAll, repo.path]);
+
+  // 切回页签时先用页签摘要（后台轮询 / watcher 维护）显示计数，完整 status 到达后再切换。
+  useEffect(() => {
+    if (active && settings.autoRefresh) setStatusLoaded(false);
+  }, [active, settings.autoRefresh]);
 
   // 切回页签或窗口重新可见时立即刷新一次；之后按设置的间隔轮询。
   useEffect(() => {
@@ -359,6 +473,12 @@ export default function RepoWorkspace(props: Props) {
       document.removeEventListener("visibilitychange", run);
     };
   }, [active, pollOnce, settings.autoRefresh, settings.pollIntervalSeconds]);
+
+  // watcher 只负责叫醒活动工作区；未聚焦页签由 App 的轮询直接读摘要。
+  useEffect(() => subscribeRepoRefresh(repo.path, () => {
+    if (!activeRef.current || busyRef.current || getRepoOperation(repo.path)) return;
+    void pollOnce();
+  }), [pollOnce, repo.path]);
 
   const openCompare = useCallback((base: string, target: string) => {
     if (getRepoOperation(repo.path)) return;
@@ -1052,7 +1172,12 @@ export default function RepoWorkspace(props: Props) {
   }, [active, busy, compareBase, openCompare, operation?.conflicts.length, refreshAll, repo.path, resetWorkspaceLayout, runRemote, selectedOids, showConflict, switchWorkspace]);
 
   const refs = useMemo(() => [...branches.map((b) => b.name), ...tags.map((t) => t.name), "HEAD"], [branches, tags]);
-  const changeCount = status.staged.length + status.unstaged.length;
+  // 只订阅本仓库的摘要；其它页签状态更新不会让这个工作区重渲染。
+  const seededStatus = useSyncExternalStore(subscribeTabStatus, () => getTabStatusSnapshot()[repo.path]);
+  // 完整 status 未到且页签摘要存在时先用摘要计数；没有摘要时退回最近一次完整 status。
+  const changeCount = statusLoaded || !seededStatus
+    ? status.staged.length + status.unstaged.length
+    : seededStatus.staged + seededStatus.unstaged;
   const compareError = useCallback((value: string) => { setMessage(value); notifyRef.current("error", "对比失败", value); }, []);
   const updateCommitDirty = useCallback((value: boolean) => setCommitDirty(value), []);
   const updateConflictDirty = useCallback((value: boolean) => setConflictDirty(value || conflictDrafts.current.size > 0), []);

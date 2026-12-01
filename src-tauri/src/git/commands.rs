@@ -746,6 +746,11 @@ pub async fn get_status(path: String) -> GitResult<super::status::StatusSnapshot
 }
 
 #[tauri::command]
+pub async fn get_repo_status_summary(path: String) -> GitResult<super::status::RepoStatusSummary> {
+    super::operations::run_read(move || super::status::get_repo_status_summary(path)).await
+}
+
+#[tauri::command]
 pub async fn get_operation_state(path: String) -> GitResult<super::status::OperationState> {
     super::operations::run_read(move || super::status::get_operation_state(path)).await
 }

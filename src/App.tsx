@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { availableMonitors, getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { PhysicalPosition, PhysicalSize } from "@tauri-apps/api/dpi";
-import { api } from "./api";
+import { api, onRepoChanged } from "./api";
 import { getRepoOperation } from "./repoOperations";
+import { publishTabStatus, removeTabStatus, triggerRepoRefresh } from "./tabStatus";
 import type { RepoInfo, LaunchRequest, WorkspaceLaunchRequest } from "./types";
 import { workspaceLaunch as makeWorkspaceLaunch } from "./launchAction";
 import { explorerMenuItems } from "./explorerMenu";
@@ -93,6 +94,8 @@ function AppShell({ initialLaunches = [] }: { initialLaunches?: LaunchRequest[] 
   const [meta, setMeta] = useState<Record<string, SessionMeta>>({});
   /** 应用探测到目录已不存在的打开仓库；页签据此显示感叹号。 */
   const [missingPaths, setMissingPaths] = useState<Set<string>>(() => new Set());
+  /** 当前真正显示在页签栏的仓库（Tab 模式不含已收起分组）；用于限定状态轮询与文件监听。 */
+  const [visibleTabPaths, setVisibleTabPaths] = useState<string[]>([]);
   const [repoGroups, setRepoGroups] = useState<RepoGroupConfig>(loadRepoGroups);
   const [showGroupManager, setShowGroupManager] = useState(false);
   const [managerGroupId, setManagerGroupId] = useState<string | undefined>();
@@ -110,6 +113,20 @@ function AppShell({ initialLaunches = [] }: { initialLaunches?: LaunchRequest[] 
   groupsRef.current = repoGroups;
   const metaRef = useRef(meta);
   metaRef.current = meta;
+  const missingPathsRef = useRef(missingPaths);
+  missingPathsRef.current = missingPaths;
+  const visibleTabPathsRef = useRef(visibleTabPaths);
+  visibleTabPathsRef.current = visibleTabPaths;
+  const visibleTabPathsKey = visibleTabPaths.join("\u0000");
+  /** 已被后端确认成功监听的路径；未确认前按用户间隔轮询，避免首次摘要等待 60s。 */
+  const watchedPathsRef = useRef<Set<string>>(new Set());
+  const tabLastCheckedRef = useRef<Map<string, number>>(new Map());
+  const tabInFlightRef = useRef<Set<string>>(new Set());
+  const lastVisiblePathsRef = useRef<string[]>([]);
+  const autoRefreshRef = useRef(settings.autoRefresh);
+  autoRefreshRef.current = settings.autoRefresh;
+  /** watcher 同步串行执行；可见集连续变化时只保留最后一次的路径。 */
+  const watcherSyncStateRef = useRef({ running: false, pending: false });
   const openingRef = useRef(false);
   const recordActionRef = useRef(false);
   const closeActionRef = useRef(false);
@@ -266,6 +283,145 @@ function AppShell({ initialLaunches = [] }: { initialLaunches?: LaunchRequest[] 
       window.removeEventListener("focus", visible);
     };
   }, [openRepoPathsKey]);
+
+  const handleVisiblePathsChange = useCallback((paths: string[]) => {
+    setVisibleTabPaths((prev) => prev.length === paths.length && prev.every((path, index) => path === paths[index]) ? prev : paths);
+  }, []);
+
+  /** 读取单个未聚焦可见仓库的轻量状态摘要；活动仓库由 RepoWorkspace 自己刷新。 */
+  const refreshTabStatus = useCallback(async (path: string) => {
+    if (!path || path === activePathRef.current) return;
+    if (document.visibilityState !== "visible") return;
+    if (missingPathsRef.current.has(path) || tabInFlightRef.current.has(path)) return;
+    if (getRepoOperation(path) || metaRef.current[path]?.busy) return;
+    tabInFlightRef.current.add(path);
+    tabLastCheckedRef.current.set(path, Date.now());
+    try {
+      const summary = await api.getRepoStatusSummary(path);
+      // 页签可能在读取期间被关闭 / 重定位；不要把过期摘要写回 store。
+      if (!reposRef.current.some((repo) => repo.path === path)) return;
+      publishTabStatus(path, {
+        staged: summary.staged,
+        unstaged: summary.unstaged,
+        conflicted: summary.conflicted,
+        ahead: summary.ahead,
+        behind: summary.behind,
+        hasUpstream: summary.hasUpstream,
+        upstreamResolved: summary.upstreamResolved,
+        headBranch: summary.headBranch,
+        refsKnown: true,
+      });
+    } catch {
+      // 后台读取失败不打扰用户；下一次兜底轮询重试。
+    } finally {
+      tabInFlightRef.current.delete(path);
+    }
+  }, []);
+
+  // 后端监听范围始终等于“当前可见页签”；串行同步，避免快速切换分组时旧请求覆盖新范围。
+  const syncTabWatchers = useCallback(async () => {
+    const state = watcherSyncStateRef.current;
+    if (state.running) { state.pending = true; return; }
+    state.running = true;
+    try {
+      do {
+        state.pending = false;
+        const paths = autoRefreshRef.current && document.visibilityState === "visible" ? visibleTabPathsRef.current : [];
+        try {
+          const result = await api.setRepoWatchers(paths);
+          watchedPathsRef.current = new Set(result.watched);
+        } catch {
+          // 监听不可用（网络盘 / 权限 / 平台限制）时退回轮询：未确认的路径按用户间隔刷新。
+          watchedPathsRef.current = new Set();
+        }
+      } while (state.pending);
+    } finally {
+      state.running = false;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!sessionRestored) return;
+    const wake = () => {
+      if (document.visibilityState === "visible") tabLastCheckedRef.current.clear();
+      void syncTabWatchers();
+    };
+    void syncTabWatchers();
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("focus", wake);
+    return () => {
+      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("focus", wake);
+    };
+  }, [sessionRestored, settings.autoRefresh, syncTabWatchers, visibleTabPathsKey]);
+
+  // 新出现的页签优先刷新一次；收起后重新展开也会立即补一轮。
+  useEffect(() => {
+    const previous = new Set(lastVisiblePathsRef.current);
+    for (const path of visibleTabPaths) {
+      if (!previous.has(path)) tabLastCheckedRef.current.delete(path);
+    }
+    lastVisiblePathsRef.current = visibleTabPaths;
+  }, [visibleTabPaths]);
+
+  // watcher 事件：未聚焦页签直接读摘要；活动工作区由 RepoWorkspace 自己重新读取完整状态。
+  useEffect(() => {
+    if (!sessionRestored || !settings.autoRefresh) return;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    void onRepoChanged((event) => {
+      if (disposed || document.visibilityState !== "visible") return;
+      const path = event.path;
+      if (!visibleTabPathsRef.current.includes(path)) return;
+      if (path === activePathRef.current) { triggerRepoRefresh(path); return; }
+      if (getRepoOperation(path) || metaRef.current[path]?.busy) return;
+      tabLastCheckedRef.current.delete(path);
+      void refreshTabStatus(path);
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    }).catch(() => undefined);
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [refreshTabStatus, sessionRestored, settings.autoRefresh]);
+
+  // 兜底轮询：watcher 正常时只做低频保险；监听失败的仓库按用户设置的间隔轮询。
+  useEffect(() => {
+    if (!sessionRestored || !settings.autoRefresh) return;
+    let disposed = false;
+    let running = false;
+    const tick = async () => {
+      if (disposed || running || document.visibilityState !== "visible") return;
+      const now = Date.now();
+      const candidates = visibleTabPathsRef.current.filter((path) => {
+        if (path === activePathRef.current) return false;
+        if (missingPathsRef.current.has(path)) return false;
+        if (getRepoOperation(path) || metaRef.current[path]?.busy) return false;
+        const last = tabLastCheckedRef.current.get(path) ?? 0;
+        // 未确认监听 / fallback 的仓库用用户间隔；已确认监听的仓库 60s 兜底即可。
+        const interval = watchedPathsRef.current.has(path)
+          ? 60_000
+          : Math.max(settings.pollIntervalSeconds, 3) * 1000;
+        return now - last >= interval;
+      });
+      if (candidates.length === 0) return;
+      candidates.sort((a, b) => (tabLastCheckedRef.current.get(a) ?? 0) - (tabLastCheckedRef.current.get(b) ?? 0));
+      running = true;
+      try {
+        await refreshTabStatus(candidates[0]);
+      } finally {
+        running = false;
+      }
+    };
+    void tick();
+    const timer = window.setInterval(() => { void tick(); }, 1000);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [refreshTabStatus, sessionRestored, settings.autoRefresh, settings.pollIntervalSeconds, visibleTabPathsKey]);
 
   const notify = useCallback((repoPath: string, kind: Notice["kind"], message: string, details?: string, repoName?: string) => {
     const id = ++noticeId.current;
@@ -581,6 +737,10 @@ function AppShell({ initialLaunches = [] }: { initialLaunches?: LaunchRequest[] 
 
   const discardSessions = useCallback((paths: string[]) => {
     const removed = new Set(paths);
+    for (const path of removed) {
+      removeTabStatus(path);
+      tabLastCheckedRef.current.delete(path);
+    }
     const current = reposRef.current;
     const visible = visibleRepos(groupsRef.current, current);
     const index = visible.findIndex((repo) => repo.path === activePathRef.current);
@@ -808,6 +968,8 @@ function AppShell({ initialLaunches = [] }: { initialLaunches?: LaunchRequest[] 
         delete next[path];
         return next;
       });
+      removeTabStatus(path);
+      tabLastCheckedRef.current.delete(path);
       setMountedPaths((prev) => [...new Set(prev.map((item) => item === path ? info.path : item))]);
       const nextRepos = targetOpen
         ? reposRef.current.filter((repo) => repo.path !== path)
@@ -1130,6 +1292,7 @@ function AppShell({ initialLaunches = [] }: { initialLaunches?: LaunchRequest[] 
         onCloseWindow={() => void closeWindow()}
         recentRepos={recent}
         onOpenRecent={(path) => { void openRepo(path); }}
+        onVisiblePathsChange={handleVisiblePathsChange}
       />
       {repos.filter((repo) => mounted.has(repo.path)).map((repo) => (
         <div className={`repo-host${repo.path === activePath ? " active" : ""}`} key={repo.path} aria-hidden={repo.path !== activePath}>

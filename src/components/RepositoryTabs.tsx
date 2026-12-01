@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type {
   CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent,
   PointerEvent as ReactPointerEvent, WheelEvent as ReactWheelEvent,
@@ -18,6 +18,7 @@ import Dialog from "../ui/Dialog";
 import { useDirtyClose } from "../ui/useDirtyClose";
 import GroupAvatar from "./GroupAvatar";
 import RepoAvatar from "./RepoAvatar";
+import { getTabStatusSnapshot, subscribeTabStatus } from "../tabStatus";
 
 export interface SessionMeta { busy: boolean; dirty: boolean; conflictCount: number; loading?: boolean; error?: string | null }
 
@@ -51,6 +52,8 @@ interface Props {
   /** Tab 模式：拖动分组段后重排可见分组。 */
   onReorderGroups: (orderedGroupIds: string[]) => void;
   onBlankContextMenu: (x: number, y: number) => void;
+  /** 当前真正显示在页签栏的仓库（Tab 模式下不含已收起分组）；App 据此限定状态轮询 / 监听范围。 */
+  onVisiblePathsChange?: (paths: string[]) => void;
 }
 
 interface DragState {
@@ -118,6 +121,11 @@ export default function RepositoryTabs(props: Props) {
     [collapsedGroups, props.repoGroups, props.repos, tabMode],
   );
   const activeGroupId = props.activePath ? groupForRepo(props.repoGroups, props.activePath) : null;
+  const tabStatuses = useSyncExternalStore(subscribeTabStatus, getTabStatusSnapshot, getTabStatusSnapshot);
+  const visiblePathsKey = useMemo(() => visibleTabRepos.map((repo) => repo.path).join("\u0000"), [visibleTabRepos]);
+  useEffect(() => {
+    props.onVisiblePathsChange?.(visiblePathsKey ? visiblePathsKey.split("\u0000") : []);
+  }, [props.onVisiblePathsChange, visiblePathsKey]);
   /** 启动恢复带来的首个活动分组不应覆盖已保存的收起状态。 */
   const initialActiveGroupSeen = useRef(false);
 
@@ -504,6 +512,23 @@ export default function RepositoryTabs(props: Props) {
     const style = { "--repo-group-color": group.color } as CSSProperties;
     const displayName = displayRepoName(props.repoGroups, repo);
     const pathTitle = props.repoGroups.aliases[repo.path] ? `${displayName}（${repo.path}）` : repo.path;
+    const report = tabStatuses[repo.path];
+    const branch = report?.headBranch ?? repo.headBranch;
+    const changeCount = report ? report.staged + report.unstaged : 0;
+    const changeTitle = report ? `${changeCount} 个未提交变更（${report.staged} 已暂存 / ${report.unstaged} 未暂存）` : "";
+    const aheadKnown = !!report && report.refsKnown && !!branch && branch !== "HEAD";
+    const aheadLabel = aheadKnown
+      ? report.upstreamResolved ? (report.ahead > 0 ? `↑${report.ahead}` : null) : "↑?"
+      : null;
+    const aheadTitle = !aheadKnown ? "" : report.upstreamResolved
+      ? `${report.ahead} 个提交未推送${report.behind > 0 ? `，落后 ${report.behind} 个` : ""}`
+      : report.hasUpstream
+        ? "upstream 引用不存在，无法判断是否已推送；可先 Fetch"
+        : "未设置 upstream，无法判断是否已推送";
+    const statusTitle = [
+      changeCount > 0 ? `${changeCount} 个未提交变更` : "",
+      aheadLabel ? `${aheadLabel} 未推送` : "",
+    ].filter(Boolean).join(" · ");
     return (
       <div
         className={`repository-tab${repo.path === props.activePath ? " active" : ""}${dragPath === repo.path ? " dragging" : ""}`}
@@ -517,7 +542,7 @@ export default function RepositoryTabs(props: Props) {
         role="tab"
         aria-selected={repo.path === props.activePath}
         tabIndex={repo.path === props.activePath ? 0 : -1}
-        title={`${pathTitle} · 分组：${group.name} · 分支：${repo.headBranch ?? "detached HEAD"}${missing ? " · 仓库目录不存在，右键可修改目录" : ""}`}
+        title={`${pathTitle} · 分组：${group.name} · 分支：${branch ?? "detached HEAD"}${statusTitle ? ` · ${statusTitle}` : ""}${missing ? " · 仓库目录不存在，右键可修改目录" : ""}`}
         style={style}
         onPointerDown={(event) => beginDrag(event, repo)}
         onPointerMove={moveDrag}
@@ -542,7 +567,12 @@ export default function RepositoryTabs(props: Props) {
         </span>
         <span className="repository-tab-name">{label(repo)}</span>
         {missing && <span className="tab-missing" title="仓库目录不存在，右键可修改目录" aria-label="仓库目录不存在">!</span>}
-        {state?.conflictCount ? <span className="tab-badge conflict">{state.conflictCount}</span> : state?.dirty ? <span className="dirty-dot" title="有未保存草稿" /> : state?.error && !missing ? <span className="tab-error" title={state.error} aria-label="读取失败"><Icon name="warning" size={12} /></span> : null}
+        {state?.conflictCount ? <span className="tab-badge conflict">{state.conflictCount}</span> : <>
+          {!missing && changeCount > 0 && <span className="tab-change-dot" role="img" title={changeTitle} aria-label={changeTitle} />}
+          {state?.dirty && <span className="dirty-dot" title="有未保存草稿" />}
+          {!missing && aheadLabel && <span className="tab-badge ahead" title={aheadTitle} aria-label={aheadTitle}>{aheadLabel}</span>}
+          {state?.error && !missing ? <span className="tab-error" title={state.error} aria-label="读取失败"><Icon name="warning" size={12} /></span> : null}
+        </>}
         <button
           className="tab-close"
           aria-label={`关闭 ${label(repo)}`}

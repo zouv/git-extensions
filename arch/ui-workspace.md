@@ -10,7 +10,7 @@
 
 | 文件 | 职责 | 何时改它 |
 |---|---|---|
-| `src/RepoWorkspace.tsx` | 单仓库草稿会话、分级刷新、refs / HEAD 轮询、命令注册、任务视图与分栏；历史工作区为「上：提交图 + 详情 / 变更文件，下：常驻 Diff 面板（未选文件显示空状态）」 | 改仓库内状态流 / 布局 |
+| `src/RepoWorkspace.tsx` | 单仓库草稿会话、status / refs 分级刷新、refs / HEAD 轮询、命令注册、任务视图与分栏；历史工作区为「上：提交图 + 详情 / 变更文件，下：常驻 Diff 面板（未选文件显示空状态）」 | 改仓库内状态流 / 布局 |
 | `src/components/Toolbar.tsx` | 命令栏：最左导航开关；Repository / Navigate / View / Commands 四菜单；分支下拉 + 刷新；Fetch / Pull / Push 锚定面板；恢复历史 / Stash / 标签 / 子模块；Statistics 与设置 | 改工具栏组织 |
 | `src/components/RemoteActionPanel.tsx` | 工具栏 Fetch / Pull / Push 的锚定面板：远程 / 分支 / 选项 → 同面板执行并显示 `remote-progress` 进度、命令、进度条与输出；Push 含待推送提交列表 | 改远程操作面板 / 进度展示 |
 | `src/components/LeftPanel.tsx` / `src/leftPanelState.ts` | 本地变更 / 全部提交 / 分支 / 标签 / Submodules / Worktrees；默认只展开本地分支，分类与文件夹折叠状态按仓库持久化；分支标签过滤、200 条分页、树键盘移动、worktree 打开、分支目录右键批量删除；宽度自由拖拽无上限 | 改引用导航 / 折叠恢复 |
@@ -44,7 +44,7 @@
 | 我要改的东西 | 关键函数 / 锚点 | 备注 |
 |---|---|---|
 | 主窗口历史布局 / 检查器 / 底部 Diff | `RepoWorkspace.tsx` 的 `historyView`、`selectedCommitFile`、`loadCommit(oid, openDiff)`、`onRevisionAction("diff")`、检查器分栏与底部 Diff 常驻 / 空状态；`CommitFilesPanel.tsx`；`settings.ts` 的 `inspectorSize` / `inspectorInfoHeight` / `historyDiffHeight` | 上：提交图 + 详情（上）/ 变更文件（下），下：常驻 Diff 面板（未选文件时显示空状态）；双击 / Enter 提交自动打开第一个文件，Esc 取消选中 |
-| 变更预览 / 轮询 | `RepoWorkspace.tsx` 的 `refreshAux`、`pollOnce`；`ChangesPanel.tsx` 的 `showPreview` 与 status effect | 后台重取保留旧 patch；status 无实质变化不重绘 DiffView |
+| 变更预览 / 轮询 | `RepoWorkspace.tsx` 的 `refreshStatus`、`refreshRefs`、`pollOnce`；`ChangesPanel.tsx` 的 `showPreview` 与 status effect | status 与辅助读取分代际 / 分队列；后台重取保留旧 patch；status 无实质变化不重绘 DiffView |
 | 提交 / 暂存 / Amend / Hunk / 还原 / ignore | `ChangesPanel.tsx` 的 `run`、`doCommit`、`toggleAmend`、`applyHunk`、`restorePaths`、`pathsUnder`、`renderList`、`onRowClick`、`targetPaths`、`resizeLists`、`listKeyDown`、`commitError`；`viewState.ts::extractHunkPatch` / `buildFileTreeRows` / `fileRowIndent` / `rangeSelection`；`changesViewMode.ts`、`FileListViewControl.tsx`、`ui/FileTree.tsx` | 行选中即批量范围（无勾选框）；Ctrl+A / Ctrl+点击 / Shift+点击 / Space 维护选中，Ctrl+A 只选当前可见文件；视图模式存 `changesViewMode.ts` 全局共享，列表分割比例存全局 `UILayout.changesListSplit`；Amend 自动回填 HEAD 提交信息；Hunk 丢弃与还原更改需危险确认；ignore 经 `IgnorePathDialog` 选根 / 所属目录 |
 | Push 待推送提交 / 提交内容查看 | `PushDialog.tsx` 的 unpushed effect 与 `push-commits` 列表（资源管理器轻量窗口）；`CommitContentDialog.tsx`；后端 `cli.rs::get_unpushed_commits` | 有 upstream 比 upstream，无 upstream 按显式 remote/target；baseRef=null 提示先 Fetch；点击行打开内容弹窗 |
 | Fetch / Pull / Push 面板与进度 | `Toolbar.tsx` 的 `data-remote-action` / `remoteAnchor`；`RepoWorkspace.tsx` 的 `remotePanel` / `runRemote`；`RemoteActionPanel.tsx`；`api.ts` 的 `*WithProgress` / `onRemoteProgress`；后端 `commands.rs` 的 `REMOTE_PROGRESS_EVENT` | 面板顶部对齐点击按钮；OK 后同面板显示进度；`operationId` 过滤其它窗口事件 |
@@ -66,7 +66,9 @@
 
 ### 自动刷新与 diff 预览
 
-- `RepoWorkspace.pollOnce` 在活动页签挂载、切回页签和窗口重新可见时立即执行一次，之后按设置间隔轮询；轮询前检查 `auxPending` / busy / 外部写状态。
+- `RepoWorkspace.refreshStatus` 只读 `getStatus` + `getOperationState`，先返回先显示；`refreshRefs` 独立读分支 / 标签 / ahead-behind / 子模块 / worktree。两者各有代际号与合并队列，不能放回同一个 `Promise.all`，否则 status 会被最慢的辅助读取拖住。
+- 完整 status 未到时用 `tabStatus.ts` 的摘要显示“本地变更”计数；切回页签时先显示后台维护的摘要，再切换到完整 status。
+- `pollOnce` 在活动页签挂载、切回页签和窗口重新可见时立即执行一次，之后按设置间隔轮询；轮询前检查 status / refs 队列、busy 与外部写状态。
 - HEAD、分支名或 refs 指纹变化才 `refreshAll`；否则只更新状态与辅助数据。
 - `ChangesPanel` 对当前预览文件做 stale-while-revalidate：保留旧 `file`，后台重取；patch 未变时保持原对象，避免 DiffView 卸载与滚动 / 模式复位。初次失败保留错误并停止自动重试，等待用户重选。
 - `DiffView` 的 Inline / Split、换行、折叠与完整内容经 `diffPrefs.ts` 的共享状态保存（单一 localStorage 键）；同窗口所有实例订阅同一份状态，跨窗口靠 storage 事件同步。完整内容切换时按 `loadFile(file, true)` 重新取整文件 patch；调用方已带 patch（变更预览）时直接复用，避免重复请求。
@@ -115,6 +117,7 @@
 ## 5. 易踩的坑
 
 - **轮询不能重置 DiffView**：预览刷新时保留旧 patch；`setPreview({file:null})` 会让面板闪 spinner 并丢失滚动 / 模式 / 折叠。
+- **status 不能等辅助读取**：`refreshStatus` 与 `refreshRefs` 必须分队列、分代际应用；不要把 `getStatus` 放回与 branches / submodule / worktree 的同一个 `Promise.all`，否则“本地变更”数量会等最慢的 CLI 读取。切页签先用 `tabStatus` 摘要计数，完整 status 到达后再校正。
 - **底部 Diff 由 `selectedCommitFile` 驱动**：单击提交只刷新详情 / 文件列表，选中的文件清空后面板显示空状态（面板常驻，不隐藏）；双击或 Enter 才自动打开第一个文件；同提交刷新按路径保留选择，切提交必须清空。Esc 取消选中文件，面板保持显示。`DiffView` 的 `files` 数组要用 `useMemo` 固定（避免每次渲染触发选中 / 观察器重置）。
 - **右锚定面板的拖拽方向相反**：检查器在容器右侧，拖拽右移应缩小宽度，`inspectorSize` 用 `-delta`；左侧导航左锚定用 `+delta`，底部 Diff 用 `-delta`。方向写反会表现为分隔条跟随鼠标反向移动 / 拖不动。
 - **命令注册按 active 仓库**：非活动 RepoWorkspace 不能注册命令，否则在 A 仓库会执行 B 的刷新 / 提交 / 分支操作。

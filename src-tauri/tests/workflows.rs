@@ -601,3 +601,94 @@ fn worktree_list_reports_linked_worktrees() {
     assert!(!worktrees[0].locked);
     assert!(Path::new(&worktrees[0].path).exists());
 }
+
+#[test]
+fn repo_status_summary_counts_worktree_changes_and_upstream_ahead() {
+    let t = TempRepo::new("status-summary");
+    let path = t.path();
+    t.add_commit("tracked.txt", "one\n", "first");
+    t.write("tracked.txt", "two\n");
+    t.write("untracked.txt", "new\n");
+    t.write("staged.txt", "staged\n");
+    git::cli::stage_files(path.clone(), vec!["staged.txt".into()]).unwrap();
+
+    let summary = git::status::get_repo_status_summary(path.clone()).unwrap();
+    assert_eq!(summary.staged, 1);
+    assert_eq!(summary.unstaged, 2);
+    assert_eq!(summary.conflicted, 0);
+    assert!(!summary.has_upstream);
+    assert!(!summary.upstream_resolved);
+    assert_eq!(summary.ahead, 0);
+    assert_eq!(summary.behind, 0);
+    assert!(!summary.is_empty);
+
+    // 配置 upstream 到当前 HEAD，再提交一次，摘要应在不访问网络的情况下给出 ahead = 1。
+    let repo = git2::Repository::open(&t.root).unwrap();
+    let head_oid = repo.head().unwrap().target().unwrap();
+    let branch = repo.head().unwrap().shorthand().unwrap().to_string();
+    repo.reference(
+        &format!("refs/remotes/origin/{branch}"),
+        head_oid,
+        true,
+        "test upstream",
+    )
+    .unwrap();
+    let mut config = repo.config().unwrap();
+    config
+        .set_str("remote.origin.url", "https://example.com/repo.git")
+        .unwrap();
+    config
+        .set_str("remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+        .unwrap();
+    config
+        .set_str(&format!("branch.{branch}.remote"), "origin")
+        .unwrap();
+    config
+        .set_str(
+            &format!("branch.{branch}.merge"),
+            &format!("refs/heads/{branch}"),
+        )
+        .unwrap();
+    t.add_commit("tracked.txt", "three\n", "second");
+
+    let summary = git::status::get_repo_status_summary(path.clone()).unwrap();
+    assert!(summary.has_upstream);
+    assert!(summary.upstream_resolved);
+    assert_eq!(summary.ahead, 1);
+    assert_eq!(summary.behind, 0);
+
+    // upstream 已配置但远程跟踪引用不存在时，仍应报告 hasUpstream，并标记 unresolved。
+    git2::Repository::open(&t.root)
+        .unwrap()
+        .find_reference(&format!("refs/remotes/origin/{branch}"))
+        .unwrap()
+        .delete()
+        .unwrap();
+    let summary = git::status::get_repo_status_summary(path).unwrap();
+    assert!(summary.has_upstream);
+    assert!(!summary.upstream_resolved);
+    assert_eq!(summary.ahead, 0);
+}
+
+#[test]
+fn repo_status_summary_handles_empty_and_detached_repositories() {
+    let empty = TempRepo::new("status-summary-empty");
+    let summary = git::status::get_repo_status_summary(empty.path()).unwrap();
+    assert!(summary.is_empty);
+    assert_eq!(summary.head_branch, None);
+    assert_eq!(summary.head_oid, None);
+    assert_eq!(summary.staged + summary.unstaged, 0);
+
+    let t = TempRepo::new("status-summary-detached");
+    t.add_commit("a.txt", "a\n", "first");
+    let head = t.head();
+    git2::Repository::open(&t.root)
+        .unwrap()
+        .set_head_detached(git2::Oid::from_str(&head).unwrap())
+        .unwrap();
+    let summary = git::status::get_repo_status_summary(t.path()).unwrap();
+    assert_eq!(summary.head_branch.as_deref(), Some("HEAD"));
+    assert_eq!(summary.head_oid.as_deref(), Some(head.as_str()));
+    assert!(!summary.has_upstream);
+    assert!(!summary.upstream_resolved);
+}

@@ -27,6 +27,7 @@ import type {
   ExplorerIntegrationInfo, LaunchRequest, PatchPreview, ExplorerMenuItem, ExplorerAction,
   WindowBootstrap, ExplorerTarget, ScopedHistoryEntry, CommandOutput,
   RemoteInfo, CommandLogEntry, GrepMatch, MergeMode, PullMode, CloneProgress, CloneOptions, RemoteProgress,
+  RepoStatusSummary, RepoChanged, WatchSync,
   Statistics,
   PatchFileInfo, PatchApplyState, FileContent,
   BranchDeleteStatus,
@@ -77,6 +78,8 @@ export const api = {
   getWorktreeDiff: (path: string, staged: boolean) =>
     invoke<FileDiff[]>("get_worktree_diff", { path, staged }),
   getStatus: (path: string) => invoke<StatusSnapshot>("get_status", { path }),
+  getRepoStatusSummary: (path: string) => invoke<RepoStatusSummary>("get_repo_status_summary", { path }),
+  setRepoWatchers: (paths: string[]) => invoke<WatchSync>("set_repo_watchers", { paths }),
   stageFiles: (path: string, paths: string[]) =>
     writeInvoke<string>("stage_files", { path, paths }),
   unstageFiles: (path: string, paths: string[]) =>
@@ -335,6 +338,11 @@ export function onCloneProgress(handler: (progress: CloneProgress) => void) {
 /** 订阅 Fetch / Pull / Push 进度；调用方按 operationId 过滤其它窗口 / 仓库的操作。 */
 export function onRemoteProgress(handler: (progress: RemoteProgress) => void) {
   return listen<RemoteProgress>("remote-progress", (event) => handler(event.payload));
+}
+
+/** 订阅后端文件监听事件；只监听当前可见页签的仓库。 */
+export function onRepoChanged(handler: (event: RepoChanged) => void) {
+  return listen<RepoChanged>("repo-changed", (event) => handler(event.payload));
 }
 
 export function formatDate(seconds: number): string {

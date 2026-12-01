@@ -17,6 +17,7 @@
 | `src/components/RepositoryTabs.tsx` | `tab` 模式按组渲染「组图标 + 该组页签」并可收起 / 展开（状态持久化、活动页签回退）、拖动分组、组内拖动页签；`pin` 模式平铺页签；页签关闭 / 键盘 / 溢出列表 / 激活滚入；右键移动分组 / 别名 / 修改仓库目录；目录失效感叹号 | 改页签与分组绘制 |
 | `src/tabGroupState.ts` | Tab 模式分组收起状态：`loadCollapsedTabGroups` / `saveCollapsedTabGroups`，单一 localStorage 键、去重与上限校验 | 改分组收起持久化 |
 | `src/tabGroupFocus.ts` | Tab 模式收起分组后的焦点回退纯函数：优先组外左侧最近展开分组的页签，其次右侧，最后返回未聚焦；已收起分组不参与 | 改收起后的焦点规则 |
+| `src/tabStatus.ts` | 页签状态外部 store：staged / unstaged / conflicted / ahead / behind / upstream；按仓库合并部分更新；watcher 触发订阅；`RepositoryTabs` 用 `useSyncExternalStore` 订阅，避免重绘 App | 改页签状态来源 / 徽标刷新 |
 | `src/components/RepoAvatar.tsx` | 仓库页签字母徽标：显示名缩写 + 路径稳定色 + 底色提亮圆形外环 + 自动对比文字；分组图标保持圆角方形 | 改页签图标外观 |
 | `src/repoIdentity.ts` | 仓库缩写、路径稳定色、文字对比色、同名页签父目录后缀；纯函数无副作用 | 改页签图标识别规则 |
 | `src/components/RepoGroupsDialog.tsx` / `GroupAvatar.tsx` / `GroupColorPanel.tsx` | 左组选右记录的组管理器：CRUD / 固定 / 56 色色板面板 / 别名 / 多选归组 / 安全关闭移除 / 分组拖拽排序 / 自定义图标文字 / 仓库「设置目录…」入口 | 改分类整理 |
@@ -40,6 +41,7 @@
 | 页签目录失效 / 修改目录 | `App.tsx` 的目录探测 effect、`relocateOpenRepo`、`missingPaths`；`RepositoryTabs.tsx` 的 `tab-missing` / 右键「修改仓库目录…」；后端 `repo.rs::check_repo_paths` | 定时 / 可见性探测只 stat 已打开路径；缺失只标感叹号不自动关闭；重定位原位替换页签并迁移归组 / 别名 / 记录 |
 | 分组显示模式 / 分组排序 | `settings.ts::groupNavMode`；`SettingsDialog.tsx`；`RepositoryTabs.tsx` 的 `tabMode` / `collapsedGroups` / `toggleGroup` / `beginGroupDrag` / `updateGroupInsertion` / `finishGroupDrag`；`tabGroupFocus.ts::focusAfterGroupCollapse`；`repoGroups.ts::visibleGroupIds` / `reorderGroupSlots` / `groupForShortcut`；`App.tsx::reorderVisibleGroups` | `tab` 默认：组图标在页签内、点击收起展开、组可拖拽；收起含活动页签的分组时按分组段回退到组外左侧 / 右侧最近**展开**分组的页签，没有则进入未聚焦（不自动展开其它已收起分组）；隐藏 Pin / 固定 UI，Alt+1…9 按分组段顺序；`pin`：原 Pin 图标栏与固定组快捷键 |
 | 仓库页签图标 / 同名区分 | `repoIdentity.ts` 的 `abbreviation` / `repoAvatarColor` / `avatarTextColor` / `disambiguateLabels`；`RepoAvatar.tsx`；`RepositoryTabs.tsx` 的 `labels` / `renderTab` | 缩写来自显示名（别名优先），颜色来自规范化路径；同名仓库追加父目录后缀，只改显示不改别名 |
+| 页签未提交 / 未推送状态 | `src/tabStatus.ts` 的 `publishTabStatus` / `getTabStatusSnapshot`；`RepositoryTabs.tsx` 的 `renderTab` / `onVisiblePathsChange`；`App.tsx` 的 `refreshTabStatus` / `onRepoChanged` / `setRepoWatchers`；`RepoWorkspace.tsx` 的 `refreshStatus` / `refreshRefs`；后端 `status.rs::get_repo_status_summary`、`watch.rs` | 可见集 = `shownRepos` 减去 Tab 模式收起分组；活动仓库发布、未聚焦走轻量摘要；watcher 失败路径退回轮询 |
 | 通知 / 错误反馈 | `NotificationCenter.tsx` 的 `ToastItem`、`clearAll`；`App.tsx` 的 `notify` | 成功 toast 4 秒自动消失，hover / focus 暂停；错误保留在通知中心 |
 | 分组导航 / 页签别名 | `repoGroups.ts` 的 `toggleActiveGroup` / `groupForPinShortcut` / `selectGroup` / `selectAllOpen` / `pickVisibleActive` / `reorderPinned` / `reorderGroups` / `setGroupBadge` / `setGroupColor`；`RepositoryGroupNav.tsx`、`RepoGroupsDialog.tsx`、`GroupColorPanel.tsx`、`RepositoryTabs.tsx`、`App.tsx` 打开弹窗 | Pin / 菜单多选：全部打开下点击组进入单选、取消最后一组保持无选择（`view.kind = "none"`）；Alt+1…9 按组顺序独占固定组、Alt+0 未分组；组顺序是管理器与 Pin 的单一事实源；页签右键可直接移动分组；Ctrl+1…9 切页签 |
 | 持久记录管理 / 查找 / 定位 | `repositoryRecords.ts::loadRepositoryRecords / filterRepositoryRecords`；`repositorySession.ts::closeBlockedPaths / canonicalActivePath / newRepositoryGroup`；`App.tsx::openRecorded / addRecorded / closeRepos / removeRecorded / relocateRecorded / setRepoDirectory`；`RepoGroupsDialog.tsx` 的「设置目录…」与 `RepositoryDirectoryDialog.tsx` | 关闭保留记录；目标已存在时保留其未分组 / 无别名语义；打开中的页签设置目录走原位重绑定 |
@@ -66,6 +68,15 @@
 - 页签图标使用仓库字母徽标（`RepoAvatar`）：缩写取显示名（别名优先），底色由规范化仓库路径哈希到 12 个固定低饱和色，文字按亮度自动取白 / 深色；同名仓库在显示名后追加父目录后缀，悬停标题补充分支。
 - 两种模式共用 Chrome 风格页签样式：活动页签顶部圆角 + 组色描边；`tab` 模式展开时高亮线贯穿组图标与页签底部（收起时隐藏），并有分组段的组色底纹；`pin` 模式使用页签底部高亮线。
 - 收起状态存在 `tabGroupState.ts` 的 `git-extensions.tabGroupCollapsed.v1`，不写入 `RepoGroupConfig`；重启后恢复，分组被删除时自动清理无效 id。启动恢复期间不自动展开活动分组。
+
+### 页签状态与仓库变更监听
+
+- 状态语义：`staged + unstaged > 0` 显示未提交蓝点；有 upstream 且 `ahead > 0` 显示 `↑N`；无 upstream / upstream 引用未解析显示 `↑?`；detached HEAD 与空仓库只显示未提交。`SessionMeta.dirty` 仍是界面草稿，不复用。
+- 可见集：`shownRepos` 减去 Tab 模式 `collapsedGroups` 中的分组，由 `RepositoryTabs.onVisiblePathsChange` 上报给 `App`；Pin 模式为全部 `shownRepos`。收起分组 / 窗口隐藏时停止监听与轮询。
+- 数据源：活动仓库由 `RepoWorkspace` 在 quick status / refs 读取后 `publishTabStatus`；未聚焦可见仓库由 `App.refreshTabStatus` 调 `get_repo_status_summary`。两者都排除对活动仓库的重复扫描。
+- 触发：页签首次可见 / 分组展开立即刷新；窗口重新可见 / 获得焦点清空 `lastChecked` 并补一轮；后端 `repo-changed` 事件（`watch.rs`，防抖 400ms、最长 2s）叫醒对应仓库；兜底轮询每秒轮转一个路径，watcher 正常的仓库 60s、`fallback` 仓库用用户设置的间隔。
+- `watch.rs` 只保存 watcher 句柄与防抖线程，不缓存 Repository；普通仓库递归监听 worktree（已含 `.git`），linked worktree 再监听 commondir；过滤 `.git/objects`、`logs`、`lfs` 与 `*.lock`。监听失败（网络盘 / 权限 / 平台限制）返回 `fallback`，前端保留轮询。
+- `tabStatus.ts` 做部分合并（status 与 ahead/behind 分开到达）并在无变化时不通知；`RepositoryTabs` 订阅整张表，`RepoWorkspace` 只订阅本仓库条目，避免无关重绘。
 
 ### 打开页签的目录失效与重定位
 
@@ -113,6 +124,8 @@
 - **页签分组 / 拖拽 / 启动恢复**：Default 内部 ID 不变、界面为未分组，不可改名 / 删除，但可以固定、取消固定与参与排序；view 与持久记录 / 会话分离。Pin 图标用完整组色表示选中、未选中灰化；组顺序统一管理 Pin 顺序与 Tab 模式分组段顺序，指针排序沿用页签的 6px 阈值 / 插入线 / Esc 取消 / 边缘滚动，Alt+1…9 与 Alt+0 独占切组，Ctrl+1…9 按当前可见页签切换。取消最后一个选中组进入 `none` 视图（不回落全部打开）；顶部栏不再显示范围文字，当前范围只放按钮 title / aria-label。页签 6px 阈值、条外 / Esc / 失捕取消；恢复缺失与 `[]` 不等价，`sessionRestored` 前禁写打开列表，StrictMode 用 ref 防双跑；路径迁移必须同步活动目标。
 - **Tab 模式只重排可见槽位**：分组拖拽必须走 `reorderGroupSlots` / `App.reorderVisibleGroups`，不能直接 `reorderGroups` 全量重排，否则当前视图外的组会被挤走；组内页签拖拽必须走 `reorderGroupRepos` + `replaceFiltered`，不能用平铺模式的 `onReorder` 全量下标。
 - **Tab 模式收起分组与键盘**：收起组的页签不渲染，方向键只能在 `visibleTabRepos` 内移动；活动页签所在组被收起时只在组外仍展开的页签中回退（没有则未聚焦），溢出菜单 / Alt+数字激活目标时必须先展开该组。组图标 `pointerdown` 要 `stopPropagation`，避免同时触发页签拖拽；`activePath = null` 是合法未聚焦状态，App 的可见范围 effect 不能把它当成失效路径自动回退。
+- **页签状态不能重绘整个 App**：状态写 `tabStatus.ts` 外部 store，不要把 `changeCount` / `ahead` 塞回 `SessionMeta` 或 App state；否则每次轮询 / watcher 事件都会重绘所有已挂载工作区。活动仓库发布、未聚焦读摘要，必须排除 activePath 避免重复扫描。
+- **watcher 只服务可见页签且必须可降级**：收起分组或窗口隐藏时同步空集合停止监听；`fallback` 路径要保留定时轮询，网络盘 / inotify 上限 / 权限失败不能静默失去更新。事件防抖后前端仍按可见集过滤，关闭页签后的迟到事件直接丢弃。
 - **目录探测与重定位**：探测只标 `missingPaths`，不关闭页签、不改写持久记录；重定位必须重新 `openRepo` 校验目标，并原位替换 `repos` / 迁移分组与记录；目标已打开时先确认合并，不能静默丢弃旧页签。
 - **组记忆与确认竞态**：切组时按记忆挑页签，日常 effect 只纠正不可见活动项，不能把手动激活又拉回旧记忆。批量关闭 / 移除记录用同步门闩及逐路径 dirty 快照，确认等待后必须再复核写状态。
 - **通知不能被 slice 静默丢弃**：错误是用户唯一的 Git stderr 查看入口；只显示最近几条并让“清理”清空全部会让错误永久丢失。抽屉保留全部，清理需确认。

@@ -92,6 +92,30 @@ export interface AheadBehind {
   behind: number;
 }
 
+/** 页签状态摘要：不携带完整文件清单，避免大仓库把 status 条目全量送到前端。 */
+export interface RepoStatusSummary {
+  staged: number;
+  unstaged: number;
+  conflicted: number;
+  ahead: number;
+  behind: number;
+  hasUpstream: boolean;
+  /** upstream 已配置但远程跟踪引用不存在（例如从未 Fetch）。 */
+  upstreamResolved: boolean;
+  headBranch: string | null;
+  headOid: string | null;
+  isEmpty: boolean;
+}
+
+export interface RepoChanged {
+  path: string;
+}
+
+export interface WatchSync {
+  watched: string[];
+  fallback: string[];
+}
+
 export interface StashInfo {
   name: string;
   oid: string;

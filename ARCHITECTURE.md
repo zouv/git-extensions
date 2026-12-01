@@ -35,7 +35,8 @@ React (src/) ──invoke──> Rust 命令 (src-tauri/src/git/*) ──读─�
 | 改 diff 获取或渲染 | `src-tauri/src/git/diff.rs`、`src/components/DiffView.tsx`、`src/viewState.ts` 与调用方 loader | log.rs、写路径 | §2、§3、§4；`ui-workspace §1–§3` |
 | 改暂存 / 提交 / 分支 / 远程 / Worktree / Merge / Bisect 或写调度 | `src-tauri/src/git/cli.rs`、`commands.rs`、`operations.rs`、`repo.rs`；`src/api.ts`、`repoOperations.ts` / `useRepoBusy.ts` 与对应写操作组件 | 读路径模块 | §2、§3、§4；`ui-workspace §1–§2`；`ui-dialogs §1` |
 | 改提交搜索 / 代码搜索 / 导出补丁与归档 / 命令日志 | `src-tauri/src/git/history.rs`、`cli.rs`、`commands.rs`；`src/components/{Search,CommandLog}Dialog.tsx`、`RevisionGrid.tsx` | 分支图渲染与写锁 | §2、§4；`ui-workspace §1–§2` |
-| 改后台读调度 / 失效与刷新 | `operations.rs`、`commands.rs`、`log.rs`；`src/api.ts`、`repoOperations.ts`、`RepoWorkspace.tsx`、`ChangesPanel.tsx` | 无关写组件 | §2、§3、§7；`ui-workspace §3` |
+| 改后台读调度 / 失效与刷新 | `operations.rs`、`commands.rs`、`log.rs`、`status.rs`；`src/api.ts`、`repoOperations.ts`、`RepoWorkspace.tsx`、`ChangesPanel.tsx`、`tabStatus.ts` | 无关写组件 | §2、§3、§7；`ui-workspace §3` |
+| 改页签状态 / 仓库变更监听 | `src-tauri/src/watch.rs`、`status.rs`、`commands.rs`；`src/tabStatus.ts`、`App.tsx`、`RepositoryTabs.tsx`、`RepoWorkspace.tsx` | Diff 渲染、写操作组件 | §2、§3、§4；`ui-shell §1–§3、§5`；`ui-workspace §3、§5` |
 | 改 Reset / 恢复 | `src-tauri/src/git/reset.rs`、`commands.rs`；`src/components/ResetDialog.tsx`、`RecoveryDialog.tsx`、`RepoWorkspace.tsx` | 分支图与高亮 Worker | §2、§3、§4；`ui-workspace §1–§2`；`ui-dialogs §1` |
 | 改页面布局 / 状态流转 | `src/App.tsx`、`src/RepoWorkspace.tsx`、`src/ui/`、`src/styles.css` | 后端 git 模块 | `ui-workspace §1–§3`；`ui-shell §1` |
 | 改顶部栏 / 窗口控制 / 页签与 Pin 拖拽 | `src/components/TitleBar.tsx`、`RepositoryTabs.tsx`、`src/App.tsx`、`src/tabOrder.ts`、`src-tauri/src/window_host.rs`、`capabilities/default.json` | 后端 git 模块 | `ui-shell §1–§3、§5`；§7 窗口生命周期 |
@@ -62,7 +63,8 @@ React (src/) ──invoke──> Rust 命令 (src-tauri/src/git/*) ──读─�
 | `src-tauri/src/git/repo.rs` | 仓库信息、分支 / 远程列表、已合并分支、删除预检、worktree、目录存在性探测 | 改仓库概览 / 分支 / remote / worktree / 目录探测 |
 | `src-tauri/src/git/log.rs` | revwalk 流式日志、refs 收集、分支图 lane 布局、代际取消 | 改日志加载 / 图数据 |
 | `src-tauri/src/git/diff.rs` | 提交 / 工作区 / 双端文件清单与单文件 patch、大小保护 | 改 diff 数据 |
-| `src-tauri/src/git/status.rs` | 状态快照、真实 operation state（含 Bisect）、冲突四方内容 | 改状态分类 / 冲突读取 |
+| `src-tauri/src/git/status.rs` | 状态快照、页签轻量摘要（计数 + upstream ahead/behind）、真实 operation state（含 Bisect）、冲突四方内容 | 改状态分类 / 冲突读取 / 页签摘要 |
+| `src-tauri/src/watch.rs` | 可见页签仓库文件监听：notify 递归 watch worktree / gitdir，过滤 `.git/objects`、`logs`、`*.lock`，防抖后 emit `repo-changed`；失败路径返回给前端退回轮询 | 改监听范围 / 事件 / 防抖 |
 | `src-tauri/src/git/cli.rs` | 同步 Git 写实现与参数校验（含 Hunk 暂存、Amend/Fixup、Merge、Remote、Worktree、Bisect、导出、命令日志、Clone 进度流、Add/Reset/Patch/Stash 扩展、Rename 与 Pull/Push 选项、子模块同步与维护） | 改任何 Git 写操作或 CLI 命令记录 |
 | `src-tauri/src/git/commands.rs` / `operations.rs` | 全部 Git 读写 IPC 适配；有界后台读取与 common Git dir 写互斥 | 改写操作执行调度 |
 | `src-tauri/src/git/reset.rs` | Reset 预览、状态指纹、CLI HEAD 备份、执行与 reflog / 备份恢复列表 | 改 Reset / 恢复保护 |
@@ -130,7 +132,7 @@ React (src/) ──invoke──> Rust 命令 (src-tauri/src/git/*) ──读─�
 
 ### 前端刷新与预览链路
 
-启动恢复与按需挂载、按需 Diff 预览、写操作后的分级刷新与轮询、diff 预览的 stale-while-revalidate 见 [`arch/ui-workspace.md §3`](./arch/ui-workspace.md)。后端读取令牌、写互斥与任务视图的 Git 语义见下节。
+启动恢复与按需挂载、按需 Diff 预览、写操作后的分级刷新与轮询、diff 预览的 stale-while-revalidate 见 [`arch/ui-workspace.md §3`](./arch/ui-workspace.md)。页签状态、watcher 与兜底轮询见 [`arch/ui-shell.md §3`](./arch/ui-shell.md)。后端读取令牌、写互斥与任务视图的 Git 语义见下节。
 
 ### 写操作调度与安全
 
@@ -157,7 +159,7 @@ React (src/) ──invoke──> Rust 命令 (src-tauri/src/git/*) ──读─�
 
 ## 4. 数据流 / 接口契约（模块边界）
 
-命令 = Tauri invoke（参数 camelCase，与 `src/api.ts` 一一对应），事件 = `log-batch` / `clone-progress` / `remote-progress`。
+命令 = Tauri invoke（参数 camelCase，与 `src/api.ts` 一一对应），事件 = `log-batch` / `clone-progress` / `remote-progress` / `repo-changed`。
 
 | 调用方 | 路由 / 入口 | 关键字段 / 约定 |
 |---|---|---|
@@ -168,6 +170,7 @@ React (src/) ──invoke──> Rust 命令 (src-tauri/src/git/*) ──读─�
 | 前端 → 后端 | `get_commit_files` / `get_compare_files` | 不生成 patch 的清单；compare 返回解析后的 baseOid / targetOid，后续单文件不再用可移动 ref |
 | 前端 → 后端 | `get_commit_file_diff` / `get_compare_file_diff` / `get_worktree_file_diff` | 单文件 literal path；commit / compare / worktree 可携带 oldFile 保留改名两侧；worktree 的 staged 区分 HEAD-index / index-workdir；`fullContext` 取整文件上下文 |
 | 前端 → 后端 | `get_compare_diff` | 保留全量兼容入口；base / target 解析提交后直接比较两棵 tree |
+| 前端 → 后端 | `get_status` / `get_repo_status_summary` / `set_repo_watchers` | 摘要含 staged / unstaged / conflicted、ahead / behind、hasUpstream / upstreamResolved、head 与 isEmpty；watcher 只同步可见页签路径，返回 watched / fallback |
 | 前端 → 后端 | `get_operation_state` / `get_conflict_file` | 返回真实操作类型、Rebase 进度、冲突列表与 base/ours/theirs/worktree |
 | 前端 → 后端 | `save_resolved_file` / `continue_operation` / `skip_operation` / `abort_operation` | save 接受 expected ConflictFile，resolveAsDeletion=true 删除并 stage；拒绝 binary / 截断 / 非 UTF-8；skip expected OperationState，未解决禁止 continue |
 | 前端 → 后端 | `prepare_interactive_rebase` / `start_interactive_rebase` | 线性非根范围；prepare 返回 onto、originalHead、完整 branch ref、entries；start 接收原完整 `plan`，不得重建 branch，执行前重新校验 |
@@ -233,11 +236,10 @@ React (src/) ──invoke──> Rust 命令 (src-tauri/src/git/*) ──读─�
 - **文件历史路径属于对应提交**：--follow 的 rename 状态用 NUL 分隔解析，不用作者 / subject 可包含的文本哨兵；返回 filePath，查看历史 diff 使用该时期路径并从清单取得 oldPath。
 - **图标资源必须跨平台齐全**：即使 bundle 未显式引用，`generate_context!` 在非 Windows 构建也需要 PNG；`icons/` 同时保留 ICO / PNG / ICNS，并在 bundle 配置中引用。应用图标只改 `docs/icons/git-extensions.svg`，要重新生成并同步 `src-tauri/icons/`，不要只替换某一个尺寸。
 - **窗口启动请求必须可重复读取**：`get_window_bootstrap` 不能 `mem::take` 初始请求，否则 WebView 刷新（F5 / Ctrl+R）后拿不到动作，窗口停在「无法启动窗口」；`WindowSession` 分离 `initial` 与 `pending`，前端同时在捕获阶段拦截 F5 / Ctrl+R。轻量窗口隐藏创建，若前端页面加载失败会永远不显示，`show_after_timeout` 3 秒兜底 show，至少能看到错误页。
-- **前端交互取舍见分册**：顶部栏 / 页签 / 分组 / 启动恢复 / 草稿 / 读取去重等见 `ui-*` §5；窗口生命周期与 capabilities 以本节和后端代码为准。
+- **前端交互取舍见分册**：顶部栏 / 页签 / 页签状态 / 分组 / 启动恢复 / 草稿 / 读取去重等见 `ui-*` §5；窗口生命周期与 capabilities 以本节和后端代码为准。
 - **窄窗布局用容器查询，侧栏宽度不设上限**：提交图列与工具栏溢出规则见 `ui-workspace §5`；不要恢复固定 `min-width:500`。左侧导航、右侧检查器与变更文件面板可自由拖拽，已移除 160–360 / 180–720 / 300–720 夹取与 CSS 上限，不要恢复。历史布局见 `ui-workspace §3`。
-- **Explorer 文件/目录动作不同**：Commit/Pull/Push/Stash/View changes/Checkout 只在目录上下文，Difftool/Apply patch 只在文件上下文，View history 在文件、目录与目录背景中都显示（文件 `--follow`、目录按 pathspec），Rename 只在具体文件 / 目录（不进目录背景）；注册表菜单无法判断目录是否为有效 Git 仓库。**Windows 的 16 项上限作用于整棵级联菜单（Git Extensions 子菜单 + Others 及其子项合计），不是每层 16 项**；超出部分被系统静默丢弃。`validate_levels` 按目录 / 文件上下文分别统计并阻止保存，不自动迁移命令；一级项用 `GitExt.Top.*` 键紧跟 Git Extensions；二级分组为 Repository & sync / Branches & Repos / Files & history / Settings，Create new repository 与 Open repository 归在 Branches & Repos。成功同步后会清理 `GitExt.*` 命名空间里带所有权标记但不在 known 计划中的遗留键（旧开发版分组顺序会留下 `30.03.reset-file-changes` 之类重复项，既重复显示又占用 16 项容量）。Add files 的 Filter 是唯一按 Git pathspec 展开的写入口；`git stash push -u` 不能带 `--literal-pathspecs`，否则未跟踪文件不会被 stash。
-- **Explorer 目录作用域提交**：Commit 从资源管理器目录打开时只展示并提交该目录已暂存内容；`cli.rs::commit_ex_scoped` 用临时 index（HEAD + 目录 `--cached` 补丁）提交，真实 index 中其它目录的暂存改动不受影响，amend 也只替换目录内部分。临时 index 绕过 Git 对 merge / 冲突的拒绝，所以后端在非 Clean 状态显式报错。View changes / View history 把目录作为 pathspec。
-- **Repository 菜单的配置文件 / 维护动作只接受白名单**：`edit_repo_file` 只能打开 `.gitignore`、`.git/info/exclude`、`.gitattributes`、`.mailmap`、`.git/config`，不接受前端任意路径；`git_maintenance` 只接受 `gc` 与 `delete-index-lock`。删除 `index.lock` 前必须由 UI 二次确认，但仍无法排除外部 Git 进程竞态；不要把这里扩成通用命令执行入口。
+- **Explorer 菜单 / 目录作用域提交**：动作上下文、16 项整树上限、遗留键清理与 `commit_ex_scoped` 临时 index 见 [`arch/explorer.md`](./arch/explorer.md)；`git stash push -u` 不能带 `--literal-pathspecs`。
+- **Repository 菜单配置文件 / 维护动作只接受白名单**：`edit_repo_file` 限 `.gitignore` / `.git/info/exclude` / `.gitattributes` / `.mailmap` / `.git/config`；`git_maintenance` 仅 `gc` / `delete-index-lock`，删除 `index.lock` 仍需二次确认且不消除外部 Git 竞态。
 - **exe 始终是 GUI 子系统**：右键菜单每次点击都会新起进程，控制台子系统会先闪一个命令行窗口；调试构建在标准句柄缺失时用 `AttachConsole(ATTACH_PARENT_PROCESS)` 恢复 stdout / stderr。派生 `git` / `explorer.exe` 仍需 `CREATE_NO_WINDOW`。
 - **打包产物只导本次构建**：NSIS / MSI 每次构建都会内嵌时间戳，大小与 SHA256 都会变，不能靠「文件已存在 + 版本号」判断新包。`package.bat` 先 `snapshot` 记录 bundle 内安装包的 size / mtime / birthtime，构建后 `collect` 只导出指纹变化且版本匹配的产物，否则报错而不是发布旧包。`dist/release/` 整目录重建（旧产物清理），unpack 直接取 `target/release` 的 exe（写入 bundle 信息后仍可独立运行），zip 用 `Compress-Archive` 以应用根为根目录并回读校验。
 - **前端产物与发布产物目录分离**：vite `build.outDir` 设为 `.runtime/dist`，`tauri.conf.json` 的 `frontendDist` 指向 `../.runtime/dist`；项目根 `dist/release/` 只放打包成品。若前端仍输出到 `dist/`，`vite build` 会清空整个目录，把安装包、便携 zip 和 unpack 一起删掉。`clean.bat` 因此保留 `dist/release/`，只清 `.runtime/dist`、打包临时状态与 `src-tauri/target`。

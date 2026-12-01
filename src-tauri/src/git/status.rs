@@ -41,13 +41,18 @@ fn classify(flags: Status) -> &'static str {
     }
 }
 
-pub fn get_status(path: String) -> GitResult<StatusSnapshot> {
-    let repo = open(&path)?;
+fn status_options() -> StatusOptions {
     let mut opts = StatusOptions::new();
     opts.include_untracked(true)
         .recurse_untracked_dirs(true)
         .renames_head_to_index(true)
         .renames_index_to_workdir(true);
+    opts
+}
+
+pub fn get_status(path: String) -> GitResult<StatusSnapshot> {
+    let repo = open(&path)?;
+    let mut opts = status_options();
     let statuses = repo.statuses(Some(&mut opts))?;
     let mut snapshot = StatusSnapshot {
         staged: Vec::new(),
@@ -123,6 +128,106 @@ pub fn get_status(path: String) -> GitResult<StatusSnapshot> {
     snapshot.staged.sort_by(by_path);
     snapshot.unstaged.sort_by(by_path);
     Ok(snapshot)
+}
+
+/// 页签状态用的轻量摘要：不返回完整文件清单，避免大仓库把几千条 status 条目
+/// 序列化到前端；一次打开仓库同时给出工作区计数与 upstream ahead/behind。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoStatusSummary {
+    pub staged: usize,
+    pub unstaged: usize,
+    pub conflicted: usize,
+    pub ahead: usize,
+    pub behind: usize,
+    pub has_upstream: bool,
+    /// upstream 已配置但远程跟踪引用不存在（例如从未 Fetch）时为 false。
+    pub upstream_resolved: bool,
+    pub head_branch: Option<String>,
+    pub head_oid: Option<String>,
+    pub is_empty: bool,
+}
+
+pub fn get_repo_status_summary(path: String) -> GitResult<RepoStatusSummary> {
+    let repo = open(&path)?;
+    let mut opts = status_options();
+    let statuses = repo.statuses(Some(&mut opts))?;
+    let mut staged = 0;
+    let mut unstaged = 0;
+    let mut conflicted = 0;
+    for entry in statuses.iter() {
+        let flags = entry.status();
+        if flags.intersects(
+            Status::INDEX_NEW
+                | Status::INDEX_MODIFIED
+                | Status::INDEX_DELETED
+                | Status::INDEX_RENAMED
+                | Status::INDEX_TYPECHANGE,
+        ) {
+            staged += 1;
+        }
+        if flags.intersects(
+            Status::WT_NEW
+                | Status::WT_MODIFIED
+                | Status::WT_DELETED
+                | Status::WT_RENAMED
+                | Status::WT_TYPECHANGE
+                | Status::CONFLICTED,
+        ) {
+            unstaged += 1;
+        }
+        if flags.contains(Status::CONFLICTED) {
+            conflicted += 1;
+        }
+    }
+
+    let head = repo.head().ok();
+    let head_branch = head
+        .as_ref()
+        .and_then(|head| head.shorthand().map(ToOwned::to_owned));
+    let head_oid = head
+        .as_ref()
+        .and_then(|head| head.target().map(|oid| oid.to_string()));
+    let mut has_upstream = false;
+    let mut upstream_resolved = false;
+    let mut ahead = 0;
+    let mut behind = 0;
+    if let Some(name) = head_branch.as_deref() {
+        // branch_upstream_name 只解析 branch.<name>.remote / merge 配置；即使远程
+        // 跟踪引用还没被 Fetch 下来，也能判断“已配置 upstream”。
+        if let Ok(upstream_name) = repo.branch_upstream_name(&format!("refs/heads/{name}")) {
+            if let Some(upstream_name) = upstream_name.as_str() {
+                has_upstream = true;
+                if let Ok(upstream) = repo.find_reference(upstream_name) {
+                    if let (Some(local_oid), Some(upstream_oid)) = (
+                        head.as_ref().and_then(|head| head.target()),
+                        upstream.target(),
+                    ) {
+                        upstream_resolved = true;
+                        if let Ok((local_ahead, local_behind)) =
+                            repo.graph_ahead_behind(local_oid, upstream_oid)
+                        {
+                            ahead = local_ahead;
+                            behind = local_behind;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(RepoStatusSummary {
+        staged,
+        unstaged,
+        conflicted,
+        ahead,
+        behind,
+        has_upstream,
+        upstream_resolved,
+        head_branch,
+        head_oid,
+        is_empty: repo.is_empty().unwrap_or(false),
+    })
 }
 
 #[derive(Serialize, Deserialize, PartialEq)]

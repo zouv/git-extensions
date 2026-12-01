@@ -48,6 +48,8 @@ interface Props {
   onCloseWindow: () => void;
   recentRepos: string[];
   onOpenRecent: (path: string) => void;
+  /** 当前实际显示在页签栏的仓库路径；App 据此限定状态轮询与文件监听。 */
+  onVisiblePathsChange?: (paths: string[]) => void;
 }
 
 const win = getCurrentWindow();
@@ -126,6 +128,7 @@ export default function TitleBar(props: Props) {
         onReorderGroupRepos={props.onReorderGroupRepos}
         onReorderGroups={props.onReorderGroups}
         onBlankContextMenu={(x, y) => setAppMenu({ x, y })}
+        onVisiblePathsChange={props.onVisiblePathsChange}
       />
       <button type="button" className="title-repo-search" title="查找仓库" aria-label="查找仓库" onClick={props.onSearchRepositories}>
         <Icon name="search" size={16} />

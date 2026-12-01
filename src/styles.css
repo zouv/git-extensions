@@ -107,6 +107,9 @@ kbd { font: 11px Consolas, monospace; }
 @media (prefers-reduced-motion: reduce) { .tab-close { transition: none; } }
 .repository-add { width: 30px; height: 28px; border-radius: 4px; align-self: center; flex: 0 0 auto; margin: 0 6px; }
 .dirty-dot { display: inline-block; width: 7px; height: 7px; background: var(--yellow); border-radius: 50%; flex: 0 0 auto; }
+/* 页签状态：未提交用蓝点（界面草稿仍是黄点），未推送用 ↑N 小角标。 */
+.tab-change-dot { display: inline-block; width: 8px; height: 8px; background: var(--accent); border-radius: 50%; flex: 0 0 auto; }
+.tab-badge.ahead { background: #24364a; color: #9ecbff; }
 .tab-error { display: inline-flex; color: #ffc078; flex: 0 0 auto; }
 /* 目录被移动 / 删除：页签上的感叹号，提示右键可重新定位。 */
 .tab-missing { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 14px; height: 14px; border-radius: 50%; background: var(--red); color: #fff; font-size: 10px; font-weight: 700; line-height: 1; }

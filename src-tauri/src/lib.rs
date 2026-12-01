@@ -2,6 +2,7 @@ pub mod error;
 pub mod git;
 pub mod launch;
 pub mod system;
+pub mod watch;
 pub mod window_host;
 
 use std::ffi::OsString;
@@ -24,6 +25,7 @@ pub fn run(launch_request: Option<launch::LaunchRequest>) {
             }
         }))
         .manage(window_host::LaunchState::default())
+        .manage(watch::WatchManager::default())
         .setup(move |app| {
             window_host::initialize(app.handle(), launch_request);
             Ok(())
@@ -65,6 +67,7 @@ pub fn run(launch_request: Option<launch::LaunchRequest>) {
             git::commands::get_compare_files,
             git::commands::get_compare_file_diff,
             git::commands::get_status,
+            git::commands::get_repo_status_summary,
             git::commands::get_operation_state,
             git::commands::get_conflict_file,
             git::commands::stage_files,
@@ -148,6 +151,7 @@ pub fn run(launch_request: Option<launch::LaunchRequest>) {
             system::open_path,
             system::reveal_path,
             system::edit_repo_file,
+            watch::set_repo_watchers,
             system::get_explorer_integration_info,
             system::get_explorer_action_icon,
             system::set_explorer_context_menu_enabled,
