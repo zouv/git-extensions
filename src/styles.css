@@ -93,9 +93,12 @@ kbd { font: 11px Consolas, monospace; }
 .tab-group.dragging { opacity: .45; }
 .tab-group-pill.dragging { opacity: .45; }
 .repository-tabs.group-nav-tab .tab-group { background: color-mix(in srgb, var(--repo-group-color) 7%, transparent); position: relative; }
-/* Tab 模式：分组高亮线画在整段底部（组图标 + 页签连续），收起时不显示。 */
+/* 群组模式：分组高亮线画在整段底部（组图标 + 页签连续），收起时不显示。 */
 .repository-tabs.group-nav-tab .tab-group:not(.collapsed) { border-bottom: 2px solid var(--repo-group-color); }
 .repository-tabs.group-nav-tab .repository-tab::after { display: none; }
+/* 跨组拖动页签时高亮命中的目标分组；收起分组没有页签插入线，只靠分组高亮反馈。 */
+.repository-tabs.group-nav-tab .tab-group.drop-target { background: color-mix(in srgb, var(--repo-group-color) 18%, transparent); box-shadow: inset 0 0 0 1px var(--repo-group-color); }
+.repository-tabs.group-nav-tab .tab-group.drop-target .tab-group-pill { background: var(--hover); }
 .tab-group-insertion-line { position: absolute; z-index: 3; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--accent); pointer-events: none; }
 .repository-tab.dragging { opacity: .45; }
 .repository-tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }

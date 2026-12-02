@@ -94,7 +94,7 @@ function AppShell({ initialLaunches = [] }: { initialLaunches?: LaunchRequest[] 
   const [meta, setMeta] = useState<Record<string, SessionMeta>>({});
   /** 应用探测到目录已不存在的打开仓库；页签据此显示感叹号。 */
   const [missingPaths, setMissingPaths] = useState<Set<string>>(() => new Set());
-  /** 当前真正显示在页签栏的仓库（Tab 模式不含已收起分组）；用于限定状态轮询与文件监听。 */
+  /** 当前真正显示在页签栏的仓库（群组模式不含已收起分组）；用于限定状态轮询与文件监听。 */
   const [visibleTabPaths, setVisibleTabPaths] = useState<string[]>([]);
   const [repoGroups, setRepoGroups] = useState<RepoGroupConfig>(loadRepoGroups);
   const [showGroupManager, setShowGroupManager] = useState(false);
@@ -1171,7 +1171,7 @@ function AppShell({ initialLaunches = [] }: { initialLaunches?: LaunchRequest[] 
     rememberActive(fallback);
   }, []);
 
-  // Alt+1…9 选中当前显示顺序下的第 N 个组（Tab 模式按分组段顺序，Pin 模式按固定组顺序）；
+  // Alt+1…9 选中当前显示顺序下的第 N 个组（群组模式按分组段顺序，钉组模式按固定组顺序）；
   // Alt+0 始终是未分组；不改变组的归属或固定状态。
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
@@ -1207,7 +1207,7 @@ function AppShell({ initialLaunches = [] }: { initialLaunches?: LaunchRequest[] 
     });
   }, []);
 
-  // Tab 模式页签按分组渲染：只重排该组占用的槽位，其它组保持原位。
+  // 群组模式页签按分组渲染：只重排该组占用的槽位，其它组保持原位。
   const reorderGroupRepos = useCallback((groupId: string, orderedPaths: string[]) => {
     setRepos((prev) => {
       const byPath = new Map(prev.map((repo) => [repo.path, repo]));
@@ -1218,7 +1218,7 @@ function AppShell({ initialLaunches = [] }: { initialLaunches?: LaunchRequest[] 
     });
   }, []);
 
-  // Tab 模式拖动分组段：只重排可见组槽位，避免把隐藏组挤出原位。
+  // 群组模式拖动分组段：只重排可见组槽位，避免把隐藏组挤出原位。
   const reorderVisibleGroups = useCallback((orderedGroupIds: string[]) => {
     updateRepoGroups(reorderGroupSlots(groupsRef.current, orderedGroupIds));
   }, [updateRepoGroups]);

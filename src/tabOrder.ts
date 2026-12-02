@@ -20,6 +20,33 @@ export function movePath(paths: readonly string[], fromPath: string, index: numb
   return rest;
 }
 
+/** 把路径插入指定下标；路径已在列表中时先移除（跨分组拖拽时目标组不含该路径）。 */
+export function insertPath(paths: readonly string[], path: string, index: number): string[] {
+  const rest = paths.filter((item) => item !== path);
+  const at = Math.max(0, Math.min(index, rest.length));
+  rest.splice(at, 0, path);
+  return rest;
+}
+
+export interface GroupSpan {
+  left: number;
+  right: number;
+}
+
+/** 指针命中的分组下标：落在分组矩形内即命中，落在间隙 / 两侧时取水平距离最近的组；无分组返回 -1。 */
+export function groupIndexAt(spans: readonly GroupSpan[], clientX: number): number {
+  let best = -1;
+  let bestDistance = Infinity;
+  spans.forEach((span, index) => {
+    const distance = clientX < span.left ? span.left - clientX : clientX > span.right ? clientX - span.right : 0;
+    if (distance < bestDistance) {
+      best = index;
+      bestDistance = distance;
+    }
+  });
+  return best;
+}
+
 /** 用重排后的子集替换原数组中满足 belongs 的槽位，其余元素位置不变。 */
 export function replaceFiltered<T>(items: readonly T[], replacement: readonly T[], belongs: (item: T) => boolean): T[] {
   const indices: number[] = [];

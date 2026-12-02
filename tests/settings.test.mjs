@@ -250,7 +250,7 @@ test("右侧检查器宽度不设上限，仅挡住非法值", () => {
   });
 });
 
-test("分组显示方式默认页签内图标，只接受 tab / pin", () => {
+test("分组显示方式默认群组模式，只接受 tab / pin", () => {
   assert.equal(DEFAULT_SETTINGS.groupNavMode, "tab");
   withStorage((storage) => {
     storage.setItem(SETTINGS_KEY, JSON.stringify({ groupNavMode: "pin" }));
@@ -262,6 +262,17 @@ test("分组显示方式默认页签内图标，只接受 tab / pin", () => {
     storage.setItem(SETTINGS_KEY, "{}");
     assert.equal(loadSettings().groupNavMode, "tab");
   });
+});
+
+test("分组显示方式使用统一模式名称并提供双模式提示", async () => {
+  const component = await readFile(new URL("../src/components/SettingsDialog.tsx", import.meta.url), "utf8");
+  assert.match(component, /<option value="tab" title=\{GROUP_NAV_MODE_HINTS\.tab\}>群组模式<\/option>/);
+  assert.match(component, /<option value="pin" title=\{GROUP_NAV_MODE_HINTS\.pin\}>钉组模式<\/option>/);
+  assert.match(component, /title=\{GROUP_NAV_MODE_HINTS\[draft\.groupNavMode\]\}/);
+  assert.match(component, /aria-describedby="group-nav-mode-hints"/);
+  assert.match(component, /id="group-nav-mode-hints"/);
+  assert.match(component, /群组模式：/);
+  assert.match(component, /钉组模式：/);
 });
 
 test("检查器详情高度全局持久化，底部 Diff 高度改为共享状态", () => {

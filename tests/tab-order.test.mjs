@@ -5,7 +5,7 @@ import ts from "typescript";
 
 const source = await readFile(new URL("../src/tabOrder.ts", import.meta.url), "utf8");
 const url = "data:text/javascript;base64," + Buffer.from(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText).toString("base64");
-const { insertionIndex, movePath, replaceFiltered } = await import(url);
+const { groupIndexAt, insertionIndex, insertPath, movePath, replaceFiltered } = await import(url);
 
 const tab = (left, width = 160) => ({ left, width });
 
@@ -34,6 +34,31 @@ test("越界下标夹紧，未知路径保持原顺序", () => {
   assert.deepEqual(movePath(["/a", "/b"], "/a", 99), ["/b", "/a"]);
   assert.deepEqual(movePath(["/a", "/b"], "/x", 1), ["/a", "/b"]);
   assert.deepEqual(movePath([], "/a", 0), []);
+});
+
+test("跨组拖拽把页签插入目标组顺序", () => {
+  assert.deepEqual(insertPath(["/a", "/b"], "/x", 0), ["/x", "/a", "/b"]);
+  assert.deepEqual(insertPath(["/a", "/b"], "/x", 1), ["/a", "/x", "/b"]);
+  assert.deepEqual(insertPath(["/a", "/b"], "/x", 2), ["/a", "/b", "/x"]);
+  assert.deepEqual(insertPath(["/a", "/b"], "/x", 99), ["/a", "/b", "/x"]);
+  assert.deepEqual(insertPath(["/a", "/b"], "/x", -1), ["/x", "/a", "/b"]);
+  assert.deepEqual(insertPath(["/a", "/b"], "/a", 1), ["/b", "/a"]);
+  assert.deepEqual(insertPath([], "/x", 3), ["/x"]);
+});
+
+test("分组命中：矩形内命中，间隙与两侧取水平最近的分组", () => {
+  const spans = [{ left: 0, right: 100 }, { left: 106, right: 206 }, { left: 212, right: 312 }];
+  assert.equal(groupIndexAt(spans, 50), 0);
+  assert.equal(groupIndexAt(spans, 100), 0);
+  assert.equal(groupIndexAt(spans, 106), 1);
+  assert.equal(groupIndexAt(spans, 150), 1);
+  assert.equal(groupIndexAt(spans, 103), 0, "间隙里靠近左组时保持左组");
+  assert.equal(groupIndexAt(spans, 104), 1, "间隙里靠近右组时切换到右组");
+  assert.equal(groupIndexAt(spans, 209), 1);
+  assert.equal(groupIndexAt(spans, 210), 2);
+  assert.equal(groupIndexAt(spans, 500), 2);
+  assert.equal(groupIndexAt(spans, -20), 0);
+  assert.equal(groupIndexAt([], 10), -1);
 });
 
 test("按过滤条件替换子集：只改匹配项的槽位", () => {

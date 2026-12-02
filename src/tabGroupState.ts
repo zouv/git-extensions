@@ -1,5 +1,5 @@
 /**
- * Tab 模式页签分组的收起状态：全应用共用一份并持久化。
+ * 群组模式页签分组的收起状态：全应用共用一份并持久化。
  * 只记录分组 id；分组被删除后由页签栏在下次渲染时清理。
  */
 export const TAB_GROUP_COLLAPSED_KEY = "git-extensions.tabGroupCollapsed.v1";

@@ -186,21 +186,21 @@ test("管理器拖拽排序：完整重排组顺序，Pin 顺序与快捷键随�
   assert.deepEqual(reorderGroups(c, [DEFAULT_GROUP_ID, a, b]).groups.map((g) => g.id), [DEFAULT_GROUP_ID, a, b]);
 });
 
-test("Tab 模式 Alt 快捷键按分组段顺序，Pin 模式仍按固定组", () => {
+test("群组模式 Alt 快捷键按分组段顺序，钉组模式仍按固定组", () => {
   let c = createGroup(createGroup(emptyConfig(), "A"), "B");
   const [a, b] = [c.groups[1].id, c.groups[2].id];
   c = togglePin(c, b);
   assert.equal(groupForShortcut(c, 0, "tab"), DEFAULT_GROUP_ID);
   assert.equal(groupForShortcut(c, 1, "tab"), a);
   assert.equal(groupForShortcut(c, 2, "tab"), b);
-  assert.equal(groupForShortcut(c, 1, "pin"), b, "Pin 模式只取固定组");
+  assert.equal(groupForShortcut(c, 1, "pin"), b, "钉组模式只取固定组");
   assert.equal(groupForShortcut(c, 2, "pin"), null);
   assert.equal(groupForShortcut(c, 9, "tab"), null);
   assert.equal(groupForShortcut(c, -1, "tab"), null);
   assert.equal(groupForShortcut(c, 1.5, "tab"), null);
 });
 
-test("Tab 模式分组排序：只重排可见组槽位，隐藏组保持原位", () => {
+test("群组模式分组排序：只重排可见组槽位，隐藏组保持原位", () => {
   let c = createGroup(createGroup(createGroup(emptyConfig(), "A"), "B"), "C");
   const [a, b, d] = [c.groups[1].id, c.groups[2].id, c.groups[3].id];
   const ordered = reorderGroupSlots(c, [d, a]);

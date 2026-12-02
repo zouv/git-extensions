@@ -28,7 +28,7 @@ export interface RepoGroupsDialogProps {
   meta: Record<string, SessionMeta>;
   errors: Record<string, string>;
   busy: boolean;
-  /** tab 模式不显示 Pin / 固定相关状态与设置。 */
+  /** 群组模式不显示 Pin / 固定相关状态与设置。 */
   groupNavMode: GroupNavMode;
   onChange: (config: RepoGroupConfig) => void;
   onClose: () => void;

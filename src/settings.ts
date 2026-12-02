@@ -7,7 +7,7 @@ export interface AppSettings {
   highlightEnabled: boolean;
   showLeftPanel: boolean;
   maxLogCount: number;
-  /** 顶部栏分组显示方式：页签内图标（tab，默认）或 Pin 图标栏（pin）。 */
+  /** 顶部栏分组显示方式：群组模式（tab，默认）或钉组模式（pin）。 */
   groupNavMode: GroupNavMode;
   explorerContextMenuEnabled: boolean;
   explorerContextMenuPlacements: ExplorerMenuPlacements;

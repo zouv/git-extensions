@@ -7,7 +7,7 @@ import type { RepoInfo } from "../types";
 import { DEFAULT_GROUP_ID, displayRepoName, groupById, groupForRepo, visibleGroupIds } from "../repoGroups";
 import type { RepoGroup, RepoGroupConfig } from "../repoGroups";
 import type { GroupNavMode } from "../settings";
-import { insertionIndex, movePath } from "../tabOrder";
+import { groupIndexAt, insertionIndex, insertPath, movePath } from "../tabOrder";
 import { loadCollapsedTabGroups, saveCollapsedTabGroups } from "../tabGroupState";
 import { focusAfterGroupCollapse } from "../tabGroupFocus";
 import { disambiguateLabels } from "../repoIdentity";
@@ -29,7 +29,7 @@ interface Props {
   /** 应用探测到目录已不存在的仓库路径；页签显示感叹号并提示右键修改目录。 */
   missingPaths: ReadonlySet<string>;
   repoGroups: RepoGroupConfig;
-  /** tab：分组图标显示在页签内；pin：显示独立的 Pin 图标栏。 */
+  /** tab（群组模式）：分组图标嵌入页签栏；pin（钉组模式）：显示独立的固定图标栏。 */
   groupNavMode: GroupNavMode;
   /** 启动恢复期间不自动展开活动分组，保留上次持久化的收起状态。 */
   restoring: boolean;
@@ -47,12 +47,12 @@ interface Props {
   /** 修改打开页签对应的仓库目录（目录被移动 / 删除时使用）。 */
   onRelocate: (path: string) => void;
   onReorder: (orderedPaths: string[]) => void;
-  /** Tab 模式：只重排某个分组内的页签。 */
+  /** 群组模式：只重排某个分组内的页签。 */
   onReorderGroupRepos: (groupId: string, orderedPaths: string[]) => void;
-  /** Tab 模式：拖动分组段后重排可见分组。 */
+  /** 群组模式：拖动分组段后重排可见分组。 */
   onReorderGroups: (orderedGroupIds: string[]) => void;
   onBlankContextMenu: (x: number, y: number) => void;
-  /** 当前真正显示在页签栏的仓库（Tab 模式下不含已收起分组）；App 据此限定状态轮询 / 监听范围。 */
+  /** 当前真正显示在页签栏的仓库（群组模式下不含已收起分组）；App 据此限定状态轮询 / 监听范围。 */
   onVisiblePathsChange?: (paths: string[]) => void;
 }
 
@@ -76,7 +76,14 @@ interface GroupDragState {
   dragging: boolean;
 }
 
-interface Insertion { index: number; left: number }
+interface Insertion {
+  index: number;
+  left: number;
+  /** 群组模式下命中的目标分组；跨组拖拽时与源分组不同。 */
+  groupId?: string;
+  /** 目标分组已收起时只高亮分组，不画组内插入线。 */
+  collapsed?: boolean;
+}
 
 const DRAG_THRESHOLD = 6;
 
@@ -104,6 +111,7 @@ export default function RepositoryTabs(props: Props) {
   const groupInsertionRef = useRef<Insertion | null>(null);
   const suppressClickRef = useRef(false);
   const tabMode = props.groupNavMode === "tab";
+  const dragSourceGroupId = dragPath ? groupForRepo(props.repoGroups, dragPath) : null;
   const labels = useMemo(
     () => disambiguateLabels(props.repos, (repo) => displayRepoName(props.repoGroups, repo)),
     [props.repoGroups, props.repos],
@@ -195,24 +203,40 @@ export default function RepositoryTabs(props: Props) {
     const drag = dragRef.current;
     const list = listRef.current;
     if (!drag || !list) return;
-    const dragGroupId = tabMode ? groupForRepo(props.repoGroups, drag.path) : null;
     const listRect = list.getBoundingClientRect();
-    const others = [...list.querySelectorAll<HTMLElement>(".repository-tab")]
-      .filter((element) => element.dataset.repoPath !== drag.path
-        && (!dragGroupId || element.dataset.groupId === dragGroupId));
-    const rects = others.map((element) => {
-      const rect = element.getBoundingClientRect();
-      return { left: rect.left, width: rect.width };
-    });
-    const index = insertionIndex(rects, clientX);
-    const left = others.length === 0 ? 0
+    const tabs = [...list.querySelectorAll<HTMLElement>(".repository-tab")]
+      .filter((element) => element.dataset.repoPath !== drag.path);
+    let groupId: string | undefined;
+    let collapsed = false;
+    let targetRect: DOMRect | undefined;
+    let others = tabs;
+    if (tabMode) {
+      const groups = [...list.querySelectorAll<HTMLElement>(".tab-group")];
+      const at = groupIndexAt(groups.map((element) => element.getBoundingClientRect()), clientX);
+      const target = groups[at];
+      if (!target) return;
+      groupId = target.dataset.groupId;
+      collapsed = target.classList.contains("collapsed");
+      targetRect = target.getBoundingClientRect();
+      others = collapsed ? [] : tabs.filter((element) => element.dataset.groupId === groupId);
+    }
+    const index = collapsed
+      ? props.repos.filter((repo) => repo.path !== drag.path && groupForRepo(props.repoGroups, repo.path) === groupId).length
+      : insertionIndex(others.map((element) => {
+          const rect = element.getBoundingClientRect();
+          return { left: rect.left, width: rect.width };
+        }), clientX);
+    const left = tabMode && targetRect && (collapsed || others.length === 0)
+      ? targetRect.right - listRect.left - 1
+      : others.length === 0 ? 0
       : index < others.length ? others[index].getBoundingClientRect().left - listRect.left - 1
       : others[others.length - 1].getBoundingClientRect().right - listRect.left - 1;
-    const next = { index, left: Math.max(0, left) };
-    if (insertionRef.current?.index === next.index && insertionRef.current.left === next.left) return;
+    const next: Insertion = { index, left: Math.max(0, left), groupId, collapsed };
+    const prev = insertionRef.current;
+    if (prev?.index === next.index && prev.left === next.left && prev.groupId === next.groupId && prev.collapsed === next.collapsed) return;
     insertionRef.current = next;
     setInsertion(next);
-  }, [props.repoGroups, tabMode]);
+  }, [props.repoGroups, props.repos, tabMode]);
 
   const updateGroupInsertion = useCallback((clientX: number) => {
     const drag = groupDragRef.current;
@@ -361,13 +385,27 @@ export default function RepositoryTabs(props: Props) {
     window.setTimeout(() => { suppressClickRef.current = false; }, 0);
     if (inside && at) {
       if (tabMode) {
-        const groupId = groupForRepo(props.repoGroups, drag.path);
+        const sourceGroupId = groupForRepo(props.repoGroups, drag.path);
+        const targetGroupId = at.groupId ?? sourceGroupId;
         const groupPaths = props.repos
-          .filter((repo) => groupForRepo(props.repoGroups, repo.path) === groupId)
+          .filter((repo) => repo.path !== drag.path && groupForRepo(props.repoGroups, repo.path) === targetGroupId)
           .map((repo) => repo.path);
-        const ordered = movePath(groupPaths, drag.path, at.index);
-        props.onReorderGroupRepos(groupId, ordered);
-        setStatus(`已将页签移动到分组内的第 ${ordered.indexOf(drag.path) + 1} 个位置。`);
+        const ordered = insertPath(groupPaths, drag.path, at.index);
+        // 跨组释放同时更新归属与目标组内顺序；目标组已收起时展开，让移动结果可见。
+        if (targetGroupId !== sourceGroupId) {
+          props.onSetGroup(drag.path, targetGroupId);
+          setCollapsedGroups((prev) => {
+            if (!prev.has(targetGroupId)) return prev;
+            const next = new Set(prev);
+            next.delete(targetGroupId);
+            return next;
+          });
+        }
+        props.onReorderGroupRepos(targetGroupId, ordered);
+        const groupName = groupById(props.repoGroups, targetGroupId)?.name ?? "未分组";
+        setStatus(targetGroupId === sourceGroupId
+          ? `已将页签移动到分组内的第 ${ordered.indexOf(drag.path) + 1} 个位置。`
+          : `已将页签移动到分组「${groupName}」的第 ${ordered.indexOf(drag.path) + 1} 个位置。`);
       } else {
         const ordered = movePath(props.repos.map((repo) => repo.path), drag.path, at.index);
         props.onReorder(ordered);
@@ -464,7 +502,7 @@ export default function RepositoryTabs(props: Props) {
       setMenu({ x: rect.left + 8, y: rect.bottom, repo });
       return;
     }
-    // Tab 模式下收起分组的页签不渲染，键盘只在展开的页签间移动。
+    // 群组模式下收起分组的页签不渲染，键盘只在展开的页签间移动。
     const navigable = visibleTabRepos;
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) || navigable.length < 2) return;
     event.preventDefault();
@@ -601,8 +639,9 @@ export default function RepositoryTabs(props: Props) {
             if (!group) return null;
             const groupRepos = props.repos.filter((repo) => groupForRepo(props.repoGroups, repo.path) === groupId);
             const collapsed = collapsedGroups.has(groupId);
+            const dropTarget = dragSourceGroupId !== null && insertion?.groupId === groupId && groupId !== dragSourceGroupId;
             return (
-              <div className={`tab-group${groupDragId === groupId ? " dragging" : ""}${collapsed ? " collapsed" : ""}`} key={groupId} data-group-id={groupId} role="presentation" style={{ "--repo-group-color": group.color } as CSSProperties}>
+              <div className={`tab-group${groupDragId === groupId ? " dragging" : ""}${collapsed ? " collapsed" : ""}${dropTarget ? " drop-target" : ""}`} key={groupId} data-group-id={groupId} role="presentation" style={{ "--repo-group-color": group.color } as CSSProperties}>
                 <button
                   type="button"
                   className={`tab-group-pill${groupDragId === groupId ? " dragging" : ""}`}
@@ -634,7 +673,7 @@ export default function RepositoryTabs(props: Props) {
             const group = groupById(props.repoGroups, groupForRepo(props.repoGroups, repo.path))!;
             return renderTab(repo, group);
           })}
-          {insertion && <div className="tab-insertion-line" style={{ left: insertion.left }} aria-hidden="true" />}
+          {insertion && !insertion.collapsed && <div className="tab-insertion-line" style={{ left: insertion.left }} aria-hidden="true" />}
           {groupInsertion && <div className="tab-group-insertion-line" style={{ left: groupInsertion.left }} aria-hidden="true" />}
         </div>
       </div>

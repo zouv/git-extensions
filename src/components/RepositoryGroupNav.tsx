@@ -14,7 +14,7 @@ import GroupAvatar from "./GroupAvatar";
 
 interface Props {
   config: RepoGroupConfig;
-  /** tab：分组图标显示在页签内；pin：显示独立的 Pin 图标栏。 */
+  /** tab（群组模式）：分组图标嵌入页签栏；pin（钉组模式）：显示独立的固定图标栏。 */
   mode: GroupNavMode;
   onChange: (next: RepoGroupConfig) => void;
   onManage: (groupId?: string) => void;

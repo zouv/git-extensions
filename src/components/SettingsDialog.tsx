@@ -27,6 +27,11 @@ const CATEGORIES: { id: Category; label: string }[] = [
   { id: "shortcuts", label: "快捷键" },
 ];
 
+const GROUP_NAV_MODE_HINTS: Record<GroupNavMode, string> = {
+  tab: "群组模式：分组图标嵌入页签栏，点击图标收起或展开该组页签，可拖动分组段排序。",
+  pin: "钉组模式：固定分组显示在独立图标栏，点击图标切换该组显示，页签平铺。",
+};
+
 export default function SettingsDialog({ settings, onSave, onApply, onClose, explorerIntegrationSupported }: Props) {
   const [draft, setDraft] = useState<AppSettings>({
     ...settings,
@@ -127,12 +132,12 @@ export default function SettingsDialog({ settings, onSave, onApply, onClose, exp
         {category === "interface" && <>
           <h4>界面</h4>
           <label className="setting-row"><span>分组显示方式</span>
-            <select value={draft.groupNavMode} disabled={saving} onChange={(e) => update("groupNavMode", e.target.value as GroupNavMode)}>
-              <option value="tab">页签内显示分组图标</option>
-              <option value="pin">顶部 Pin 图标栏</option>
+            <select value={draft.groupNavMode} disabled={saving} title={GROUP_NAV_MODE_HINTS[draft.groupNavMode]} aria-describedby="group-nav-mode-hints" onChange={(e) => update("groupNavMode", e.target.value as GroupNavMode)}>
+              <option value="tab" title={GROUP_NAV_MODE_HINTS.tab}>群组模式</option>
+              <option value="pin" title={GROUP_NAV_MODE_HINTS.pin}>钉组模式</option>
             </select>
           </label>
-          <div className="settings-note">页签内模式点击分组图标收起 / 展开，分组可拖拽排序；Pin 模式点击 Pin 图标切换分组。两种模式都保留分组菜单与 Alt+1…9 快捷键。</div>
+          <div className="settings-note" id="group-nav-mode-hints"><strong>群组模式：</strong>点击分组图标收起 / 展开该组页签，分组段可拖拽排序。<br /><strong>钉组模式：</strong>固定分组显示在独立图标栏，点击钉组图标切换该组显示，页签平铺。两种模式都保留分组菜单与 Alt+1…9 快捷键。</div>
           <label className="setting-row"><span>Diff 语法高亮</span><input type="checkbox" checked={draft.highlightEnabled} disabled={saving} onChange={(e) => update("highlightEnabled", e.target.checked)} /></label>
           <label className="setting-row"><span>新仓库默认显示导航</span><input type="checkbox" checked={draft.showLeftPanel} disabled={saving} onChange={(e) => update("showLeftPanel", e.target.checked)} /></label>
           <div className="settings-note">面板尺寸与位置按仓库独立保存。</div>

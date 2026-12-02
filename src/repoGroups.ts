@@ -268,7 +268,7 @@ export function visibleRepos<T extends { path: string }>(config: RepoGroupConfig
   return repos.filter((repo) => active.has(groupForRepo(config, repo.path)));
 }
 
-/** 当前视图下有可见仓库的组 id，按 groups 顺序返回（Tab 模式的分组段顺序）。 */
+/** 当前视图下有可见仓库的组 id，按 groups 顺序返回（群组模式的分组段顺序）。 */
 export function visibleGroupIds<T extends { path: string }>(config: RepoGroupConfig, repos: T[]): string[] {
   const present = new Set(visibleRepos(config, repos).map((repo) => groupForRepo(config, repo.path)));
   return config.groups.filter((group) => present.has(group.id)).map((group) => group.id);
@@ -444,7 +444,7 @@ export function groupForPinShortcut(config: RepoGroupConfig, digit: number): str
   return groupForShortcut(config, digit, "pin");
 }
 
-/** Tab 模式按分组段顺序取快捷组，Pin 模式按固定组顺序；Alt+0 始终是未分组。 */
+/** 群组模式按分组段顺序取快捷组，钉组模式按固定组顺序；Alt+0 始终是未分组。 */
 export function groupForShortcut(config: RepoGroupConfig, digit: number, mode: "tab" | "pin"): string | null {
   if (!Number.isInteger(digit) || digit < 0 || digit > 9) return null;
   if (digit === 0) return groupById(config, DEFAULT_GROUP_ID) ? DEFAULT_GROUP_ID : null;
@@ -476,7 +476,7 @@ export function reorderGroups(config: RepoGroupConfig, orderedGroupIds: string[]
   return { ...config, groups, pinnedGroupIds: groups.filter((group) => pinned.has(group.id)).map((group) => group.id) };
 }
 
-/** Tab 模式拖动可见组：只重排这些组的槽位，被视图隐藏的组保持原位。 */
+/** 群组模式拖动可见组：只重排这些组的槽位，被视图隐藏的组保持原位。 */
 export function reorderGroupSlots(config: RepoGroupConfig, orderedVisibleIds: string[]): RepoGroupConfig {
   const byId = new Map(config.groups.map((group) => [group.id, group]));
   if (new Set(orderedVisibleIds).size !== orderedVisibleIds.length
