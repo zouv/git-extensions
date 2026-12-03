@@ -22,9 +22,21 @@ test("变更面板右键接入 ignore 弹窗（文件与目录树节点）并支
   assert.match(changesPanel, /setIgnoreTarget\(\{ relativePath: menu\.dir, scope: "directory" \}\)/);
   assert.match(changesPanel, /initialPattern: `\*\.\$\{menu\.entry\.path\.split\("\."\)\.pop\(\)\}`/);
   assert.match(changesPanel, /api\.resetChanges\(repoPath, paths, deleteNew\)/);
-  assert.match(changesPanel, /label: "还原更改…", danger: true/);
+  assert.match(changesPanel, /label: contextActionable\.length > 1 \? `还原 \$\{contextActionable\.length\} 个文件的更改…` : "还原更改…"/);
   assert.match(changesPanel, /onChanged=\{\(\) => props\.onRefresh\(\)\}/);
   assert.match(ignoreDialog, /onChanged\?\.\(\);/);
+});
+
+test("变更面板右键批量操作遵循行多选", () => {
+  // 右键行在多选内时作用于整个选择；右击未选中行先切换为单选。
+  assert.match(changesPanel, /selected\[side\]\.has\(entry\.path\) \? selected\[side\] : new Set\(\[entry\.path\]\)/);
+  assert.match(changesPanel, /if \(!selected\[side\]\.has\(row\.value\.path\)\)/);
+  // 暂存 / 还原作用于选择内非冲突文件；新增与普通文件分别走删除未跟踪 / 丢弃未暂存。
+  assert.match(changesPanel, /contextActionable\.map\(\(entry\) => entry\.path\)/);
+  assert.match(changesPanel, /restorePaths\(contextActionable\.map\(\(entry\) => entry\.path\), contextHasNew/);
+  assert.match(changesPanel, /props\.onDiscard\(contextUntracked\.map\(\(entry\) => entry\.path\), true\)/);
+  assert.match(changesPanel, /props\.onDiscard\(contextDiscardable\.map\(\(entry\) => entry\.path\), false\)/);
+  assert.match(changesPanel, /entry\.status !== "new" && entry\.status !== "conflicted"/);
 });
 
 test("变更面板目录树复用公共树构建并保留键盘导航", () => {

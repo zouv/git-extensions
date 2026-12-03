@@ -403,6 +403,56 @@ pub struct FileContent {
     pub size: u64,
 }
 
+/// 提交界面 Diff 面板编辑：工作区完整文本内容 + 内容指纹（保存时校验外部修改）。
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct EditableFile {
+    pub content: String,
+    pub binary: bool,
+    pub truncated: bool,
+    pub size: u64,
+    pub fingerprint: String,
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct FileWriteResult {
+    pub fingerprint: String,
+    pub size: u64,
+}
+
+fn decode_file_bytes(bytes: &[u8]) -> (String, bool, bool) {
+    let truncated = bytes.len() > MAX_FILE_CONTENT_BYTES;
+    let limited = &bytes[..bytes.len().min(MAX_FILE_CONTENT_BYTES)];
+    let binary = limited.contains(&0) || std::str::from_utf8(limited).is_err();
+    (
+        if binary {
+            String::new()
+        } else {
+            String::from_utf8_lossy(limited).into_owned()
+        },
+        binary,
+        truncated,
+    )
+}
+
+fn blob_fingerprint(bytes: &[u8]) -> GitResult<String> {
+    Ok(git2::Oid::hash_object(git2::ObjectType::Blob, bytes)?.to_string())
+}
+
+/// 编辑器不允许写 `.git` 内部文件；这些路径不是工作区内容。
+fn reject_git_internal_path(relative: &Path) -> GitResult<()> {
+    if relative
+        .components()
+        .any(|component| component.as_os_str().to_string_lossy().eq_ignore_ascii_case(".git"))
+    {
+        return Err(GitError::InvalidInput(
+            "refusing to edit .git internals".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// 文件历史 View 页签：读取指定 revision 的文件内容（默认 HEAD）。
 pub fn get_file_content(path: String, file: String, oid: Option<String>) -> GitResult<FileContent> {
     let repo = open(&path)?;
@@ -420,18 +470,126 @@ pub fn get_file_content(path: String, file: String, oid: Option<String>) -> GitR
     let blob = repo.find_blob(entry.id())?;
     let bytes = blob.content();
     let size = bytes.len() as u64;
-    let truncated = bytes.len() > MAX_FILE_CONTENT_BYTES;
-    let limited = &bytes[..bytes.len().min(MAX_FILE_CONTENT_BYTES)];
-    let binary = limited.contains(&0) || std::str::from_utf8(limited).is_err();
+    let (content, binary, truncated) = decode_file_bytes(bytes);
     Ok(FileContent {
-        content: if binary {
-            String::new()
-        } else {
-            String::from_utf8_lossy(limited).into_owned()
-        },
+        content,
         binary,
         truncated,
         size,
+    })
+}
+
+/// 提交界面编辑：读取工作区完整文件（仅普通文件、≤2 MiB），供面板内编辑器使用。
+pub fn read_worktree_file(path: String, file: String) -> GitResult<EditableFile> {
+    let repo = open(&path)?;
+    let relative = validate_relative_path(&file)?;
+    reject_git_internal_path(&relative)?;
+    let full_path = resolve_worktree_path(&repo, &file)?;
+    let metadata = std::fs::symlink_metadata(&full_path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            GitError::InvalidInput(format!("file no longer exists: {file}"))
+        } else {
+            error.into()
+        }
+    })?;
+    if !metadata.file_type().is_file() {
+        return Err(GitError::InvalidInput(format!(
+            "not a regular file: {file}"
+        )));
+    }
+    if metadata.len() > MAX_FILE_CONTENT_BYTES as u64 {
+        return Err(GitError::InvalidInput(format!(
+            "file exceeds 2 MiB; edit it in an external editor: {file}"
+        )));
+    }
+    let bytes = std::fs::read(&full_path)?;
+    let (content, binary, _) = decode_file_bytes(&bytes);
+    Ok(EditableFile {
+        content,
+        binary,
+        truncated: false,
+        size: bytes.len() as u64,
+        fingerprint: blob_fingerprint(&bytes)?,
+    })
+}
+
+/// 并排编辑的只读基线：暂存区版本；未跟踪文件没有 index entry，返回空内容。
+pub fn read_index_file(path: String, file: String) -> GitResult<FileContent> {
+    let repo = open(&path)?;
+    let relative = validate_relative_path(&file)?;
+    let index = repo.index()?;
+    let empty = FileContent {
+        content: String::new(),
+        binary: false,
+        truncated: false,
+        size: 0,
+    };
+    let Some(entry) = index.get_path(&relative, 0) else {
+        return Ok(empty);
+    };
+    let Ok(blob) = repo.find_blob(entry.id) else {
+        return Ok(empty);
+    };
+    let bytes = blob.content();
+    let size = bytes.len() as u64;
+    let (content, binary, truncated) = decode_file_bytes(bytes);
+    Ok(FileContent {
+        content,
+        binary,
+        truncated,
+        size,
+    })
+}
+
+/// 保存工作区文件（不自动暂存）。expected_fingerprint 用于拒绝覆盖打开后发生的外部修改。
+pub fn save_worktree_file(
+    path: String,
+    file: String,
+    content: String,
+    expected_fingerprint: Option<String>,
+) -> GitResult<FileWriteResult> {
+    let _write = acquire_write(&path)?;
+    let repo = open(&path)?;
+    let relative = validate_relative_path(&file)?;
+    reject_git_internal_path(&relative)?;
+    if content.len() > MAX_FILE_CONTENT_BYTES {
+        return Err(GitError::InvalidInput(format!(
+            "file exceeds 2 MiB edit limit: {file}"
+        )));
+    }
+    if repo
+        .status_file(&relative)?
+        .contains(git2::Status::CONFLICTED)
+    {
+        return Err(GitError::InvalidInput(format!(
+            "cannot edit a conflicted file: {file}"
+        )));
+    }
+    let full_path = resolve_worktree_path(&repo, &file)?;
+    let metadata = std::fs::symlink_metadata(&full_path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            GitError::InvalidInput(format!("file no longer exists; refresh before saving: {file}"))
+        } else {
+            error.into()
+        }
+    })?;
+    if !metadata.file_type().is_file() {
+        return Err(GitError::InvalidInput(format!(
+            "refusing to overwrite a non-regular file: {file}"
+        )));
+    }
+    let current = std::fs::read(&full_path)?;
+    if let Some(expected) = expected_fingerprint {
+        if expected != blob_fingerprint(&current)? {
+            return Err(GitError::InvalidInput(
+                "file changed on disk since it was opened; reload before saving".into(),
+            ));
+        }
+    }
+    std::fs::write(&full_path, content.as_bytes())?;
+    Ok(FileWriteResult {
+        fingerprint: blob_fingerprint(content.as_bytes())?,
+        size: content.len() as u64,
     })
 }
 

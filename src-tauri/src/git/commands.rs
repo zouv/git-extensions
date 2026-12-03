@@ -143,6 +143,26 @@ pub async fn get_file_content(
 }
 
 #[tauri::command]
+pub async fn read_worktree_file(path: String, file: String) -> GitResult<cli::EditableFile> {
+    super::operations::run_read(move || cli::read_worktree_file(path, file)).await
+}
+
+#[tauri::command]
+pub async fn read_index_file(path: String, file: String) -> GitResult<cli::FileContent> {
+    super::operations::run_read(move || cli::read_index_file(path, file)).await
+}
+
+#[tauri::command]
+pub async fn save_worktree_file(
+    path: String,
+    file: String,
+    content: String,
+    expected_fingerprint: Option<String>,
+) -> GitResult<cli::FileWriteResult> {
+    run_blocking(move || cli::save_worktree_file(path, file, content, expected_fingerprint)).await
+}
+
+#[tauri::command]
 pub async fn apply_patch(
     path: String,
     patch_path: String,

@@ -105,6 +105,23 @@ test("RevisionGrid 仅在被传入列宽时渲染列头与拖拽分隔线", asyn
   assert.match(grid, /width: rowWidth/);
 });
 
+test("v1 布局迁移保留自定义尺寸并放宽引用列", async () => {
+  const { DEFAULT_HISTORY_COLUMNS, loadHistoryLayout } = await modulePromise;
+  withGlobals((storage) => {
+    assert.ok(DEFAULT_HISTORY_COLUMNS.refs >= 100, "引用列默认宽度需容纳当前分支与远程分支徽标");
+    storage.setItem("git-extensions.history-layout.v1", JSON.stringify({
+      listWidth: 620, topHeight: 380, infoHeight: 200,
+      columns: { refs: 64, subject: 300 },
+    }));
+    const layout = loadHistoryLayout();
+    assert.equal(layout.listWidth, 620);
+    assert.equal(layout.topHeight, 380);
+    assert.equal(layout.infoHeight, 200);
+    assert.equal(layout.columns.refs, DEFAULT_HISTORY_COLUMNS.refs);
+    assert.equal(layout.columns.subject, 300);
+  });
+});
+
 test("HistoryWindow 使用上下布局、三处分隔条与持久化布局", async () => {
   const windowSource = await readFile(new URL("../src/explorer/HistoryWindow.tsx", import.meta.url), "utf8");
   const styles = await readFile(new URL("../src/styles.css", import.meta.url), "utf8");

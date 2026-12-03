@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import type { FileDiff } from "../types";
 import {
-  buildFileTreeRows, buildInlineRows, buildSplitRows, diffWindow, fileRowIndent, isHunkRow,
-  parsePatch, selectedFileIndex,
+  activeHunkIndex, buildDiffOverviewRanges, buildFileTreeRows, buildInlineRows, buildSplitRows,
+  diffWindow, fileRowIndent, isHunkRow, parsePatch, selectedFileIndex,
 } from "../viewState";
 import type { FileTreeRow, InlineRow, PatchLine, SplitRow } from "../viewState";
 import { getDiffPrefs, setDiffPrefs, subscribeDiffPrefs, updateDiffPrefs } from "../diffPrefs";
@@ -42,11 +42,13 @@ interface Props {
   showStats?: boolean;
   /** 工作区 / 暂存区预览时的 Hunk 级暂存、取消暂存与丢弃操作。 */
   hunkActions?: HunkActions;
+  /** 提交界面的工作区文件编辑入口；传入时在工具栏显示编辑按钮。 */
+  onEdit?: () => void;
 }
 
 type DisplayRow = FileTreeRow<FileDiff>;
 
-export default function DiffView({ files, loading, highlightEnabled = true, onFileAction, loadFile, showFileHeader = true, showStats = true, hunkActions }: Props) {
+export default function DiffView({ files, loading, highlightEnabled = true, onFileAction, loadFile, showFileHeader = true, showStats = true, hunkActions, onEdit }: Props) {
   const prefs = useSyncExternalStore(subscribeDiffPrefs, getDiffPrefs, getDiffPrefs);
   const { mode: diffMode, wrap, collapse, fullContext } = prefs;
   const [selected, setSelected] = useState(0);
@@ -60,10 +62,16 @@ export default function DiffView({ files, loading, highlightEnabled = true, onFi
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [expandedFolds, setExpandedFolds] = useState<Set<string>>(new Set());
   const [activeHunk, setActiveHunk] = useState(-1);
+  /** 自动换行时行高不定，按实际 DOM 位置记录 hunk 头与概览刻线。 */
+  const [wrappedHunkTops, setWrappedHunkTops] = useState<number[]>([]);
+  const [wrappedOverview, setWrappedOverview] = useState<Array<{ kind: "add" | "del"; top: number; height: number }>>([]);
   const workerRef = useRef<Worker | null>(null);
   const reqRef = useRef(0);
   const patchRef = useRef<HTMLDivElement>(null);
+  const linesRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  /** 程序化滚动到目标 hunk 后，让随后的 scroll 事件沿用目标下标而不是重新推断。 */
+  const hunkNavRef = useRef<{ index: number; scrollTop: number } | null>(null);
   const selectedPath = useRef<string | null>(null);
   useEffect(() => { setSelected(selectedFileIndex(files, selectedPath.current)); }, [files]);
 
@@ -103,6 +111,20 @@ export default function DiffView({ files, loading, highlightEnabled = true, onFi
     return rows;
   }, []), [displayRows]);
   const effectiveWrap = wrap && contentLines.length <= MAX_HIGHLIGHT_LINES;
+  const overviewRanges = useMemo(() => buildDiffOverviewRanges(displayRows), [displayRows]);
+  const hunkTops = useMemo(
+    () => effectiveWrap ? wrappedHunkTops : hunkRows.map((row) => row * LINE_H),
+    [effectiveWrap, hunkRows, wrappedHunkTops],
+  );
+  const overviewMarkers = useMemo(() => {
+    if (effectiveWrap) return wrappedOverview;
+    const total = Math.max(1, displayRows.length);
+    return overviewRanges.map((range) => ({
+      kind: range.kind,
+      top: (range.start / total) * 100,
+      height: Math.max(((range.end - range.start + 1) / total) * 100, 0.35),
+    }));
+  }, [displayRows.length, effectiveWrap, overviewRanges, wrappedOverview]);
 
   useEffect(() => {
     const el = patchRef.current;
@@ -111,6 +133,39 @@ export default function DiffView({ files, loading, highlightEnabled = true, onFi
     observer.observe(el);
     return () => observer.disconnect();
   }, [loading, files.length]);
+
+  // 自动换行时行高随内容变化，概览刻线与 hunk 顶部必须按真实 DOM 位置测量；
+  // 虚拟滚动模式的行高固定为 LINE_H，直接用行下标换算。
+  useLayoutEffect(() => {
+    if (!effectiveWrap) { setWrappedHunkTops([]); setWrappedOverview([]); return; }
+    const lines = linesRef.current;
+    if (!lines) return;
+    const measure = () => {
+      const contentHeight = lines.scrollHeight;
+      if (!contentHeight) return;
+      const positions = new Map<number, { top: number; bottom: number }>();
+      lines.querySelectorAll<HTMLElement>("[data-row-index]").forEach((element) => {
+        const index = Number(element.dataset.rowIndex);
+        if (!Number.isFinite(index)) return;
+        positions.set(index, { top: element.offsetTop, bottom: element.offsetTop + element.offsetHeight });
+      });
+      setWrappedHunkTops([...lines.querySelectorAll<HTMLElement>("[data-hunk-row]")].map((element) => element.offsetTop));
+      setWrappedOverview(overviewRanges.flatMap((range) => {
+        const start = positions.get(range.start);
+        const end = positions.get(range.end);
+        if (!start || !end) return [];
+        return [{
+          kind: range.kind,
+          top: (start.top / contentHeight) * 100,
+          height: Math.max(((end.bottom - start.top) / contentHeight) * 100, 0.35),
+        }];
+      }));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(lines);
+    return () => observer.disconnect();
+  }, [effectiveWrap, displayRows, overviewRanges]);
 
   useEffect(() => {
     const id = ++reqRef.current;
@@ -158,37 +213,28 @@ export default function DiffView({ files, loading, highlightEnabled = true, onFi
 
   const computeActiveHunk = useCallback(() => {
     const el = patchRef.current;
-    if (!el || hunkRows.length === 0) return -1;
-    if (effectiveWrap) {
-      const headers = [...el.querySelectorAll<HTMLElement>("[data-hunk-row]")];
-      let index = -1;
-      headers.forEach((header, i) => { if (header.offsetTop <= el.scrollTop + 8) index = i; });
-      return index;
-    }
-    const row = Math.floor(el.scrollTop / LINE_H);
-    let index = -1;
-    hunkRows.forEach((hunkRow, i) => { if (hunkRow <= row + 1) index = i; });
-    return index;
-  }, [effectiveWrap, hunkRows]);
+    if (!el || hunkRows.length === 0 || hunkTops.length !== hunkRows.length) return -1;
+    return activeHunkIndex(hunkTops, el.scrollTop, el.clientHeight, el.scrollHeight);
+  }, [hunkRows.length, hunkTops]);
 
   useEffect(() => { setActiveHunk(computeActiveHunk()); }, [computeActiveHunk, displayRows]);
 
   const goDiff = useCallback((direction: number) => {
     const el = patchRef.current;
-    if (!el || hunkRows.length === 0) return;
-    const current = computeActiveHunk();
+    if (!el || hunkRows.length === 0 || hunkTops.length !== hunkRows.length) return;
+    // 以当前高亮块为游标：末块等无法继续滚动时仍可逐块高亮，避免被“底部=末块”反复拉回。
+    const current = activeHunk >= 0 ? activeHunk : activeHunkIndex(hunkTops, el.scrollTop, el.clientHeight, el.scrollHeight);
     const next = direction > 0
-      ? Math.min(hunkRows.length - 1, current < 0 ? 0 : current + 1)
+      ? Math.min(hunkRows.length - 1, current + 1)
       : Math.max(0, current < 0 ? 0 : current - 1);
-    if (effectiveWrap) {
-      const header = el.querySelectorAll<HTMLElement>("[data-hunk-row]")[next];
-      if (header) el.scrollTop = Math.max(0, header.offsetTop - 8);
-    } else {
-      el.scrollTop = Math.max(0, hunkRows[next] * LINE_H - 8);
-    }
-    setScrollTop(el.scrollTop);
+    // 末块头可能无法滚到顶部：目标位置夹到最大滚动范围，末块仍可到达。
+    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+    const top = Math.max(0, Math.min(maxScroll, hunkTops[next] - 8));
+    hunkNavRef.current = { index: next, scrollTop: top };
+    el.scrollTop = top;
+    setScrollTop(top);
     setActiveHunk(next);
-  }, [computeActiveHunk, effectiveWrap, hunkRows]);
+  }, [activeHunk, hunkRows.length, hunkTops]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -263,6 +309,7 @@ export default function DiffView({ files, loading, highlightEnabled = true, onFi
       type="button"
       className={`diff-line line-fold${effectiveWrap ? " wrapped" : ""}`}
       style={effectiveWrap ? undefined : { top: index * LINE_H, height: LINE_H }}
+      data-row-index={index}
       title="展开未修改片段"
       onClick={() => toggleFold(row.runId)}
     >
@@ -304,10 +351,11 @@ export default function DiffView({ files, loading, highlightEnabled = true, onFi
     if (row.kind === "fold") return renderFold(row, index);
     const line = row.line;
     const style = effectiveWrap ? undefined : { top: index * LINE_H, height: LINE_H };
-    const className = `diff-line line-${line.kind}${effectiveWrap ? " wrapped" : ""}`;
-    if (line.kind === "hunk") return <div key={`line-${line.sourceIndex}`} className={className} style={style} data-hunk-row="">{renderHunkBar(line)}</div>;
-    if (line.kind === "meta" || line.kind === "note") return <div key={`line-${line.sourceIndex}`} className={className} style={style}>{line.text}</div>;
-    return <div key={`line-${line.sourceIndex}`} className={className} style={style} onContextMenu={(e) => openLineMenu(e, line)}>{renderContent(line)}</div>;
+    const active = line.kind === "hunk" && line.hunkIndex === activeHunk ? " active-hunk" : "";
+    const className = `diff-line line-${line.kind}${effectiveWrap ? " wrapped" : ""}${active}`;
+    if (line.kind === "hunk") return <div key={`line-${line.sourceIndex}`} className={className} style={style} data-row-index={index} data-hunk-row="">{renderHunkBar(line)}</div>;
+    if (line.kind === "meta" || line.kind === "note") return <div key={`line-${line.sourceIndex}`} className={className} style={style} data-row-index={index}>{line.text}</div>;
+    return <div key={`line-${line.sourceIndex}`} className={className} style={style} data-row-index={index} onContextMenu={(e) => openLineMenu(e, line)}>{renderContent(line)}</div>;
   };
 
   const renderCell = (line: PatchLine | null, side: "old" | "new") => {
@@ -330,9 +378,10 @@ export default function DiffView({ files, loading, highlightEnabled = true, onFi
     const style = effectiveWrap ? undefined : { top: index * LINE_H, height: LINE_H };
     if (row.kind === "whole") {
       const line = row.line;
-      return <div key={`whole-${line.sourceIndex}`} className={`diff-line line-${line.kind}${effectiveWrap ? " wrapped" : ""}`} style={style} data-hunk-row={line.kind === "hunk" ? "" : undefined}>{line.kind === "hunk" ? renderHunkBar(line) : line.text}</div>;
+      const active = line.kind === "hunk" && line.hunkIndex === activeHunk ? " active-hunk" : "";
+      return <div key={`whole-${line.sourceIndex}`} className={`diff-line line-${line.kind}${effectiveWrap ? " wrapped" : ""}${active}`} style={style} data-row-index={index} data-hunk-row={line.kind === "hunk" ? "" : undefined}>{line.kind === "hunk" ? renderHunkBar(line) : line.text}</div>;
     }
-    return <div key={`pair-${index}`} className={`diff-row${effectiveWrap ? " wrapped" : ""}`} style={style}>{renderCell(row.left, "old")}{renderCell(row.right, "new")}</div>;
+    return <div key={`pair-${index}`} className={`diff-row${effectiveWrap ? " wrapped" : ""}`} style={style} data-row-index={index}>{renderCell(row.left, "old")}{renderCell(row.right, "new")}</div>;
   };
 
   const renderRow = (row: InlineRow | SplitRow, index: number) => (
@@ -411,21 +460,36 @@ export default function DiffView({ files, loading, highlightEnabled = true, onFi
             </div>
             <button className="icon-button diff-prev" title="上一处差异 (Alt+↑ / p)" aria-label="上一处差异" disabled={!hasHunks || activeHunk <= 0} onClick={() => goDiff(-1)}><Icon name="chevron-down" size={14} /></button>
             <button className="icon-button" title="下一处差异 (Alt+↓ / n)" aria-label="下一处差异" disabled={!hasHunks || activeHunk >= hunkRows.length - 1} onClick={() => goDiff(1)}><Icon name="chevron-down" size={14} /></button>
-            <span className="diff-hunk-count" title="当前差异块 / 总数">{hasHunks ? `${Math.max(activeHunk, 0) + 1}/${hunkRows.length}` : "—"}</span>
+            <span className="diff-hunk-count" title="当前差异块 / 总数">{hasHunks ? `${activeHunk < 0 ? "—" : activeHunk + 1}/${hunkRows.length}` : "—"}</span>
             <button className={`icon-button${collapse ? " active" : ""}`} aria-pressed={collapse} title="Collapse Unchanged Fragments（折叠未修改片段）" aria-label="折叠未修改片段" onClick={toggleCollapse}><Icon name="collapse" size={14} /></button>
             <button className={`icon-button${wrap ? " active" : ""}`} aria-pressed={wrap} disabled={contentLines.length > MAX_HIGHLIGHT_LINES} title={contentLines.length > MAX_HIGHLIGHT_LINES ? "超大 patch 不支持自动换行" : "Wrap Lines（自动换行）"} aria-label="自动换行" onClick={() => changeWrap(!wrap)}><Icon name="wrap" size={14} /></button>
             {loadFile && <button className={`icon-button${fullContext ? " active" : ""}`} aria-pressed={fullContext} title="Show Full Content（显示完整内容）" aria-label="显示完整内容" onClick={toggleFullContext}><Icon name="full-context" size={14} /></button>}
+            {onEdit && <button className="icon-button" title="编辑文件（直接修改工作区）" aria-label="编辑文件" onClick={onEdit}><Icon name="edit" size={14} /></button>}
             <button className="icon-button" title="复制当前 patch" aria-label="复制当前 patch" onClick={() => { if (file) void navigator.clipboard?.writeText(file.patch); }}><Icon name="copy" size={14} /></button>
           </div>
           {file?.truncated && <div className="truncated-hint" role="status">文件或 patch 超过安全限制，未完整显示；请使用外部工具查看。</div>}
-          <div className={`diff-patch${effectiveWrap ? " wrap" : ""}`} onScroll={(e) => { setScrollTop(e.currentTarget.scrollTop); setActiveHunk(computeActiveHunk()); }} ref={patchRef}>
-            {patchLoading ? <div className="empty-state"><span className="spinner" />正在读取单文件 diff…</div> : patchError ? <div className="empty-state" role="alert">{patchError}</div> : file?.isBinary ? <div className="empty-state"><Icon name="file" size={28} /><span>二进制文件，无法显示文本 diff</span></div> : (
-              <div className={`diff-lines${diffMode === "split" ? " split" : ""}${effectiveWrap ? " wrapped" : ""}`} style={effectiveWrap ? undefined : { height: displayRows.length * LINE_H }}>
-                {(effectiveWrap ? displayRows : displayRows.slice(start, end)).map((row, i) => renderRow(row, effectiveWrap ? i : start + i))}
-              </div>
-            )}
-            {!patchLoading && !patchError && !file?.isBinary && visibleLines.length === 0 && !file?.truncated && <div className="panel-hint">无文本差异（可能仅权限/路径变化）</div>}
-            {wrap && !effectiveWrap && <div className="panel-hint">巨型 patch 使用虚拟滚动，已暂停换行。</div>}
+          <div className="diff-patch-wrap">
+            <div className={`diff-patch${effectiveWrap ? " wrap" : ""}`} onScroll={(e) => {
+              const pending = hunkNavRef.current;
+              hunkNavRef.current = null;
+              setScrollTop(e.currentTarget.scrollTop);
+              setActiveHunk(pending && Math.abs(e.currentTarget.scrollTop - pending.scrollTop) <= 1 ? pending.index : computeActiveHunk());
+            }} ref={patchRef}>
+              {patchLoading ? <div className="empty-state"><span className="spinner" />正在读取单文件 diff…</div> : patchError ? <div className="empty-state" role="alert">{patchError}</div> : file?.isBinary ? <div className="empty-state"><Icon name="file" size={28} /><span>二进制文件，无法显示文本 diff</span></div> : (
+                <div ref={linesRef} className={`diff-lines${diffMode === "split" ? " split" : ""}${effectiveWrap ? " wrapped" : ""}`} style={effectiveWrap ? undefined : { height: displayRows.length * LINE_H }}>
+                  {(effectiveWrap ? displayRows : displayRows.slice(start, end)).map((row, i) => renderRow(row, effectiveWrap ? i : start + i))}
+                </div>
+              )}
+              {!patchLoading && !patchError && !file?.isBinary && visibleLines.length === 0 && !file?.truncated && <div className="panel-hint">无文本差异（可能仅权限/路径变化）</div>}
+              {wrap && !effectiveWrap && <div className="panel-hint">巨型 patch 使用虚拟滚动，已暂停换行。</div>}
+            </div>
+            {overviewMarkers.length > 0 && <div className="diff-overview" aria-hidden="true">
+              {overviewMarkers.map((marker, index) => <span
+                key={`${marker.kind}-${index}`}
+                className={`diff-overview-${marker.kind}`}
+                style={{ top: `${marker.top}%`, height: `${marker.height}%` }}
+              />)}
+            </div>}
           </div>
         </div>
       </div>

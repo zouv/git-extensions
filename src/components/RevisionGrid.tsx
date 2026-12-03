@@ -28,7 +28,7 @@ export interface RevisionColumnWidths {
 }
 
 export const DEFAULT_REVISION_COLUMN_WIDTHS: RevisionColumnWidths = {
-  refs: 64, subject: 190, author: 96, date: 116, sha: 58,
+  refs: 120, subject: 190, author: 96, date: 116, sha: 58,
 };
 
 export const REVISION_COLUMN_LIMITS: Record<keyof RevisionColumnWidths, [number, number]> = {

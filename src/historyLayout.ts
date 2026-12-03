@@ -11,10 +11,12 @@ export interface HistoryLayout {
   columns: RevisionColumnWidths;
 }
 
-export const HISTORY_LAYOUT_KEY = "git-extensions.history-layout.v1";
+export const HISTORY_LAYOUT_KEY = "git-extensions.history-layout.v2";
+const LEGACY_HISTORY_LAYOUT_KEY = "git-extensions.history-layout.v1";
 
+/** 引用列默认放宽到能同时显示当前分支与 origin/<branch> 两个徽标。 */
 export const DEFAULT_HISTORY_COLUMNS: RevisionColumnWidths = {
-  refs: 64, subject: 190, author: 96, date: 116, sha: 58,
+  refs: 120, subject: 190, author: 96, date: 116, sha: 58,
 };
 
 const COLUMN_LIMITS: Record<keyof RevisionColumnWidths, [number, number]> = {
@@ -68,9 +70,28 @@ function normalize(raw: unknown): HistoryLayout {
   };
 }
 
+function loadStoredLayout(): unknown {
+  const current = localStorage.getItem(HISTORY_LAYOUT_KEY);
+  if (current !== null) return JSON.parse(current);
+  const legacy = localStorage.getItem(LEGACY_HISTORY_LAYOUT_KEY);
+  if (legacy === null) return null;
+  const parsed: unknown = JSON.parse(legacy);
+  // v1 引用列默认 64px，放不下「当前分支 + origin/分支」两个徽标；迁移时至少放宽到新默认值。
+  if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+    const columns = (parsed as { columns?: unknown }).columns;
+    if (columns && typeof columns === "object" && !Array.isArray(columns)) {
+      const refs = (columns as { refs?: unknown }).refs;
+      if (typeof refs === "number" && Number.isFinite(refs) && refs < DEFAULT_HISTORY_COLUMNS.refs) {
+        (columns as { refs: number }).refs = DEFAULT_HISTORY_COLUMNS.refs;
+      }
+    }
+  }
+  return parsed;
+}
+
 export function loadHistoryLayout(): HistoryLayout {
   try {
-    return normalize(JSON.parse(localStorage.getItem(HISTORY_LAYOUT_KEY) ?? "null"));
+    return normalize(loadStoredLayout());
   } catch {
     return normalize(null);
   }

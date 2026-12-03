@@ -692,3 +692,66 @@ fn repo_status_summary_handles_empty_and_detached_repositories() {
     assert!(!summary.has_upstream);
     assert!(!summary.upstream_resolved);
 }
+
+#[test]
+fn worktree_editor_reads_saves_and_rejects_stale_or_escaped_paths() {
+    let repo = TempRepo::new("worktree-editor");
+    repo.add_commit("note.txt", "one\n", "init");
+    let path = repo.path();
+
+    let file = git::cli::read_worktree_file(path.clone(), "note.txt".into()).unwrap();
+    assert_eq!(file.content, "one\n");
+    assert!(!file.binary);
+    assert!(!file.truncated);
+    assert_eq!(
+        git::cli::read_index_file(path.clone(), "note.txt".into())
+            .unwrap()
+            .content,
+        "one\n"
+    );
+
+    let saved = git::cli::save_worktree_file(
+        path.clone(),
+        "note.txt".into(),
+        "two\n".into(),
+        Some(file.fingerprint.clone()),
+    )
+    .unwrap();
+    assert_eq!(repo.read("note.txt"), "two\n");
+    assert_ne!(saved.fingerprint, file.fingerprint);
+
+    // 打开后发生外部修改：旧指纹必须拒绝覆盖。
+    let error = git::cli::save_worktree_file(
+        path.clone(),
+        "note.txt".into(),
+        "three\n".into(),
+        Some(file.fingerprint),
+    )
+    .unwrap_err();
+    assert!(format!("{error}").contains("changed on disk"));
+    assert_eq!(repo.read("note.txt"), "two\n");
+
+    // 未跟踪文件没有 index entry，基线为空；暂存后的新文件基线为暂存内容。
+    repo.write("new.txt", "new\n");
+    assert_eq!(
+        git::cli::read_index_file(path.clone(), "new.txt".into())
+            .unwrap()
+            .content,
+        ""
+    );
+    git::cli::stage_files(path.clone(), vec!["new.txt".into()]).unwrap();
+    assert_eq!(
+        git::cli::read_index_file(path.clone(), "new.txt".into())
+            .unwrap()
+            .content,
+        "new\n"
+    );
+
+    repo.write("bin.dat", "\0abc");
+    assert!(git::cli::read_worktree_file(path.clone(), "bin.dat".into()).unwrap().binary);
+
+    assert!(git::cli::read_worktree_file(path.clone(), "../outside.txt".into()).is_err());
+    assert!(git::cli::save_worktree_file(path, "../outside.txt".into(), "x".into(), None).is_err());
+    assert!(git::cli::read_worktree_file(repo.path(), ".git/config".into()).is_err());
+    assert!(git::cli::save_worktree_file(repo.path(), ".git/config".into(), "x".into(), None).is_err());
+}

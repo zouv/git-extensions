@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { api } from "../api";
 import { useRepoBusy } from "../useRepoBusy";
-import type { CommitDetail, ContainedInfo, ExplorerTarget, FileContent, FileDiff, Revision, ScopedHistoryEntry } from "../types";
+import type { BranchInfo, CommitDetail, ContainedInfo, ExplorerTarget, FileContent, FileDiff, PushInfo, Revision, ScopedHistoryEntry } from "../types";
 import CommitInfo from "../components/CommitInfo";
 import DiffView from "../components/DiffView";
 import BlameView from "../components/BlameView";
@@ -11,6 +11,7 @@ import type { RevisionAction } from "../components/RevisionGrid";
 import ResetDialog from "../components/ResetDialog";
 import { DEFAULT_HISTORY_COLUMNS, DEFAULT_HISTORY_LAYOUT, loadHistoryLayout, saveHistoryLayout } from "../historyLayout";
 import type { HistoryLayout } from "../historyLayout";
+import { buildHistoryRefs } from "../historyRefs";
 import SplitHandle from "../ui/SplitHandle";
 import { useConfirm } from "../ui/Confirm";
 import { loadSettings } from "../settings";
@@ -29,6 +30,8 @@ export default function HistoryWindow({ target, onBusyChange, mode = "file-histo
   const [fileContentLoading, setFileContentLoading] = useState(false);
   const [fileContentError, setFileContentError] = useState("");
   const [entries, setEntries] = useState<ScopedHistoryEntry[]>([]);
+  const [branches, setBranches] = useState<BranchInfo[]>([]);
+  const [pushInfo, setPushInfo] = useState<PushInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
@@ -60,9 +63,15 @@ export default function HistoryWindow({ target, onBusyChange, mode = "file-histo
     const sequence = ++reloadSequence.current;
     setLoading(true); setError("");
     try {
-      const next = await api.scopedHistory(repoPath, target.relativePath, follow, 1000);
+      const [next, nextBranches, nextPush] = await Promise.all([
+        api.scopedHistory(repoPath, target.relativePath, follow, 1000),
+        api.getBranches(repoPath).catch(() => [] as BranchInfo[]),
+        api.getPushInfo(repoPath).catch(() => null),
+      ]);
       if (sequence !== reloadSequence.current) return;
       setEntries(next);
+      setBranches(nextBranches);
+      setPushInfo(nextPush);
       setSelected((current) => next.some((entry) => entry.oid === current) ? current : next[0]?.oid ?? null);
     } catch (reason) {
       if (sequence === reloadSequence.current) setError(String(reason));
@@ -104,6 +113,13 @@ export default function HistoryWindow({ target, onBusyChange, mode = "file-histo
     return () => { alive = false; };
   }, [tab, repoPath, target.scope, target.relativePath, selected]);
 
+  const historyRefs = useMemo(
+    () => buildHistoryRefs(branches, pushInfo, { branch: target.repo.headBranch, oid: target.repo.headOid }),
+    [branches, pushInfo, target.repo.headBranch, target.repo.headOid],
+  );
+  const { headBranch, headOid, upstreamName, upstreamBranch, byOid: refsByOid } = historyRefs;
+  const headInRange = !!headOid && entries.some((entry) => entry.oid === headOid);
+  const upstreamInRange = !!upstreamBranch && entries.some((entry) => entry.oid === upstreamBranch.oid);
   const revisions = useMemo<Revision[]>(() => entries.map((entry, index) => ({
     oid: entry.oid,
     shortId: entry.shortId,
@@ -111,12 +127,12 @@ export default function HistoryWindow({ target, onBusyChange, mode = "file-histo
     authorName: entry.authorName,
     authorTime: entry.authorTime,
     subject: entry.subject,
-    refs: entry.oid === target.repo.headOid ? [{ name: "HEAD", kind: "head" }] : [],
+    refs: refsByOid.get(entry.oid) ?? [],
     lane: 0,
     parentLanes: index + 1 < entries.length ? [0] : [],
     mergedLanes: [],
     activeLanes: [true],
-  })), [entries, target.repo.headOid]);
+  })), [entries, refsByOid]);
 
   const action = async (kind: RevisionAction, oid: string) => {
     if (busy || loading) return;
@@ -180,6 +196,9 @@ export default function HistoryWindow({ target, onBusyChange, mode = "file-histo
       <div>
         <strong>{scopeLabel}</strong>
         <span className="muted">{target.relativePath ?? target.repo.headBranch ?? "HEAD"}</span>
+        {!headInRange && headOid && <span className="history-ref-note" title={headOid}>分支 {headBranch ?? "HEAD"} @{headOid.slice(0, 7)}（范围外）</span>}
+        {upstreamName && !upstreamBranch && <span className="history-ref-note" title={`${upstreamName} 的远程跟踪引用尚未获取，请先 Fetch`}>远程 {upstreamName}（尚未获取）</span>}
+        {upstreamBranch && upstreamBranch.oid && !upstreamInRange && <span className="history-ref-note" title={upstreamBranch.oid}>远程 {upstreamName} @{upstreamBranch.oid.slice(0, 7)}（范围外）</span>}
       </div>
       <div className="history-toolbar-actions">
         {canBlame && <>

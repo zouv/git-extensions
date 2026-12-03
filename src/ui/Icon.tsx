@@ -5,8 +5,8 @@ export type IconName =
   | "close" | "commands" | "compare"
   | "conflict" | "copy" | "edit" | "external" | "fetch" | "file" | "folder" | "folder-open" | "folder-tree"
   | "grid" | "group" | "history" | "list" | "maximize" | "menu" | "minimize" | "more" | "navigate"
-  | "panel" | "pin" | "plus" | "pull" | "push" | "refresh" | "repository" | "restore"
-  | "search" | "settings" | "stash" | "tag" | "trash" | "view" | "warning"
+  | "panel" | "pin" | "plus" | "pull" | "push" | "refresh" | "redo" | "repository" | "restore"
+  | "search" | "settings" | "stash" | "tag" | "trash" | "undo" | "view" | "warning"
   | "inline" | "split" | "full-context" | "collapse" | "wrap"
   | "statistics" | "submodule";
 
@@ -46,6 +46,7 @@ const paths: Record<IconName, ReactNode> = {
   pull: <><path d="M12 3v12m-4-4 4 4 4-4"/><path d="M5 20h14M7 3H5a2 2 0 0 0-2 2v3m14-5h2a2 2 0 0 1 2 2v3"/></>,
   push: <><path d="M12 15V3m-4 4 4-4 4 4"/><path d="M5 20h14M7 15H5a2 2 0 0 1-2-2v-3m14 5h2a2 2 0 0 0 2-2v-3"/></>,
   refresh: <><path d="M20 7v5h-5"/><path d="M18.5 16a8 8 0 1 1 .8-7L20 12"/></>,
+  redo: <><path d="m15 14 5-5-5-5"/><path d="M20 9h-9a6 6 0 0 0 0 12h2"/></>,
   repository: <><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></>,
   restore: <><rect x="7" y="7" width="12" height="12" rx="1"/><path d="M5 15V5a1 1 0 0 1 1-1h10"/></>,
   search: <><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></>,
@@ -53,6 +54,7 @@ const paths: Record<IconName, ReactNode> = {
   stash: <><path d="m4 7 8-4 8 4-8 4z"/><path d="m4 12 8 4 8-4M4 17l8 4 8-4"/></>,
   tag: <><path d="M20 13 13 20 3 10V3h7z"/><circle cx="7.5" cy="7.5" r="1"/></>,
   trash: <><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></>,
+  undo: <><path d="m9 14-5-5 5-5"/><path d="M4 9h9a6 6 0 0 1 0 12h-2"/></>,
   view: <><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/></>,
   warning: <><path d="m12 3 10 18H2L12 3Z"/><path d="M12 9v5m0 3v.01"/></>,
   inline: <path d="M4 6h16M4 12h16M4 18h16"/>,

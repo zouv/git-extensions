@@ -187,6 +187,58 @@ export function isHunkRow(row: InlineRow | SplitRow): boolean {
   return (row.kind === "line" && row.line.kind === "hunk") || (row.kind === "whole" && row.line.kind === "hunk");
 }
 
+export interface DiffOverviewRange {
+  kind: "add" | "del";
+  start: number;
+  end: number;
+}
+
+/** 滚动条概览刻线：把连续的新增 / 删除显示行合并为区间（行下标按 displayRows 计）。 */
+export function buildDiffOverviewRanges(rows: readonly (InlineRow | SplitRow)[]): DiffOverviewRange[] {
+  const ranges: DiffOverviewRange[] = [];
+  const lastByKind: Record<"add" | "del", DiffOverviewRange | undefined> = { add: undefined, del: undefined };
+  const append = (kind: "add" | "del", index: number) => {
+    const last = lastByKind[kind];
+    if (last && last.end === index - 1) { last.end = index; return; }
+    const range: DiffOverviewRange = { kind, start: index, end: index };
+    ranges.push(range);
+    lastByKind[kind] = range;
+  };
+  rows.forEach((row, index) => {
+    if (row.kind === "line" || row.kind === "whole") {
+      if (row.line.kind === "add" || row.line.kind === "del") append(row.line.kind, index);
+    } else if (row.kind === "pair") {
+      // 一行只保留一种颜色：优先显示新增（右侧新内容），仅删除行才显示红色。
+      if (row.right?.kind === "add") append("add", index);
+      else if (row.left?.kind === "del") append("del", index);
+    }
+  });
+  return ranges;
+}
+
+/**
+ * 当前滚动位置对应的 hunk 下标。滚到内容底部时强制返回最后一块：
+ * 末块头通常无法滚到视口顶部，只按 `top <= scrollTop + tolerance` 会永远停在前一块。
+ */
+export function activeHunkIndex(
+  tops: readonly number[],
+  scrollTop: number,
+  viewportHeight: number,
+  scrollHeight: number,
+  edgeTolerance = 8,
+): number {
+  if (tops.length === 0) return -1;
+  if (scrollHeight > viewportHeight + 2 && scrollTop + viewportHeight >= scrollHeight - 2) {
+    return tops.length - 1;
+  }
+  let index = -1;
+  for (let i = 0; i < tops.length; i += 1) {
+    if (tops[i] > scrollTop + edgeTolerance) break;
+    index = i;
+  }
+  return index;
+}
+
 /**
  * 从单文件 unified diff 中提取单个 hunk 的完整可应用补丁（供 `git apply --cached` / `-R` 使用）。
  */

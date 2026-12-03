@@ -144,6 +144,8 @@ fn create_main_window(app: &AppHandle, request: Option<LaunchRequest>) -> Result
         return Err(error.to_string());
     }
     if let Some(window) = app.get_webview_window(MAIN_LABEL) {
+        // 首次启动（无保存几何）默认居中；已有保存位置时由前端启动恢复覆盖。
+        let _ = window.center();
         show_after_timeout(&window);
     }
     Ok(())
@@ -157,6 +159,8 @@ fn show_after_timeout(window: &WebviewWindow) {
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_secs(3));
         if matches!(window.is_visible(), Ok(false)) {
+            // 前端未按预期调用 show_current_window 时至少居中显示错误页。
+            let _ = window.center();
             let _ = window.show();
         }
     });
@@ -223,7 +227,8 @@ fn create_explorer_window(app: &AppHandle, request: LaunchRequest) -> Result<(),
 
     match built {
         Ok(window) => {
-            let _ = window.center();
+            // 创建时仍隐藏，前端恢复保存尺寸后才调用 show_current_window；
+            // 在那个时点居中才能按最终尺寸落在屏幕中央。
             show_after_timeout(&window);
             Ok(())
         }
@@ -265,6 +270,9 @@ pub fn take_pending_launches(
 
 #[tauri::command]
 pub fn show_current_window(window: WebviewWindow) -> Result<(), String> {
+    // 轻量窗口在隐藏状态下创建，前端先恢复按动作保存的尺寸再调用本命令；
+    // 在这里居中才能按最终尺寸对齐（创建时居中会被后续 setSize 破坏）。
+    let _ = window.center();
     window.show().map_err(|error| error.to_string())?;
     window.set_focus().map_err(|error| error.to_string())
 }

@@ -5,7 +5,7 @@ import ts from "typescript";
 
 const source = await readFile(new URL("../src/viewState.ts", import.meta.url), "utf8");
 const url = "data:text/javascript;base64," + Buffer.from(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText).toString("base64");
-const { parsePatch, buildInlineRows, buildSplitRows, isHunkRow } = await import(url);
+const { parsePatch, buildInlineRows, buildSplitRows, isHunkRow, buildDiffOverviewRanges, activeHunkIndex } = await import(url);
 
 const PATCH = [
   "diff --git a/a.txt b/a.txt",
@@ -75,4 +75,42 @@ test("split 折叠与 hunk 行识别", () => {
   assert.equal(folded.filter((row) => row.kind === "fold").length, 2);
   assert.ok(isHunkRow(parsed.lines.length ? { kind: "whole", line: parsed.lines[4] } : null));
   assert.equal(isHunkRow({ kind: "pair", left: parsed.lines[5], right: parsed.lines[5] }), false);
+});
+
+test("滚动条概览：连续新增 / 删除行合并为区间", () => {
+  const parsed = parsePatch(PATCH);
+  assert.deepEqual(
+    buildDiffOverviewRanges(buildInlineRows(parsed.lines, false, new Set())),
+    [{ kind: "del", start: 7, end: 7 }, { kind: "add", start: 8, end: 8 }],
+  );
+  // split 同一行左侧删除、右侧新增时只保留一种颜色（优先新增），避免一行出现双色块。
+  assert.deepEqual(
+    buildDiffOverviewRanges(buildSplitRows(parsed.lines, false, new Set())),
+    [{ kind: "add", start: 7, end: 7 }],
+  );
+  const merged = parsePatch([
+    "diff --git a/a.txt b/a.txt",
+    "--- a/a.txt",
+    "+++ b/a.txt",
+    "@@ -1,2 +1,2 @@",
+    "-a",
+    "-b",
+    "+A",
+    "+B",
+  ].join("\n"));
+  assert.deepEqual(
+    buildDiffOverviewRanges(buildInlineRows(merged.lines, false, new Set())),
+    [{ kind: "del", start: 4, end: 5 }, { kind: "add", start: 6, end: 7 }],
+  );
+});
+
+test("上一处 / 下一处差异：底部边界与首块定位", () => {
+  assert.equal(activeHunkIndex([], 0, 400, 0), -1);
+  assert.equal(activeHunkIndex([0, 1000, 4000], 0, 400, 6000), 0);
+  assert.equal(activeHunkIndex([0, 1000, 4000], 999, 400, 6000), 1);
+  assert.equal(activeHunkIndex([0, 1000, 4000], 1000, 400, 6000), 1);
+  // 末块头无法滚到顶部时，滚到底部也应识别为最后一块。
+  assert.equal(activeHunkIndex([0, 5000], 4600, 400, 5000), 1);
+  // 内容不足一屏时不做“已在底部”推断。
+  assert.equal(activeHunkIndex([10, 30], 0, 500, 100), -1);
 });

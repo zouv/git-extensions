@@ -333,5 +333,8 @@ export interface CloneOptions {
 }
 export interface PatchPreview { patchOid: string; summary: string }
 export interface FileContent { content: string; binary: boolean; truncated: boolean; size: number }
+/** 提交界面编辑：工作区完整文本内容与指纹；fingerprint 用于保存前检测外部修改。 */
+export interface EditableFile { content: string; binary: boolean; truncated: boolean; size: number; fingerprint: string }
+export interface FileWriteResult { fingerprint: string; size: number }
 export interface PatchFileInfo { path: string; name: string; subject: string; author: string; date: string; mailbox: boolean }
 export interface PatchApplyState { inProgress: boolean; conflicts: string[] }

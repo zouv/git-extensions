@@ -11,6 +11,8 @@ import FileListViewControl, { useChangesViewMode } from "./FileListViewControl";
 import OperationProgress from "./OperationProgress";
 import type { OperationPhase } from "./OperationProgress";
 import IgnorePathDialog from "../explorer/IgnorePathDialog";
+import FileEditorPanel from "./FileEditorPanel";
+import type { FileEditorData } from "./FileEditorPanel";
 import ContextMenu from "../ui/ContextMenu";
 import SplitHandle from "../ui/SplitHandle";
 import Icon from "../ui/Icon";
@@ -66,11 +68,19 @@ export default function ChangesPanel(props: Props) {
   const repoBusy = useRepoBusy(props.repoPath);
   const busy = localBusy || repoBusy;
   const confirm = useConfirm();
+  const messageRef = useRef(props.setMessage);
+  messageRef.current = props.setMessage;
   const [filter, setFilter] = useState("");
   const viewMode = useChangesViewMode();
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [ignoreTarget, setIgnoreTarget] = useState<IgnoreTarget | null>(null);
   const [preview, setPreview] = useState<{ side: Side; path: string; file: FileDiff | null } | null>(null);
+  const [editor, setEditor] = useState<FileEditorData | null>(null);
+  const [previewMode, setPreviewMode] = useState<"edit" | "diff">("edit");
+  const [editorBusy, setEditorBusy] = useState(false);
+  const [editorError, setEditorError] = useState("");
+  const [editorDirty, setEditorDirty] = useState(false);
+  const editorPathRef = useRef<string | null>(null);
   const [menu, setMenu] = useState<MenuTarget | null>(null);
   const [previewError, setPreviewError] = useState("");
   const [commitError, setCommitError] = useState("");
@@ -92,6 +102,10 @@ export default function ChangesPanel(props: Props) {
   }, [props.focusCommitSignal]);
 
   const showPreview = async (side: Side, path: string, background = false) => {
+    if (!background && editor && editorDirty && path !== editor.path) {
+      props.setMessage("请先保存或取消当前文件编辑");
+      return;
+    }
     const request = ++previewRequest.current;
     setPreviewError("");
     if (!background) setPreview({ side, path, file: null });
@@ -144,8 +158,8 @@ export default function ChangesPanel(props: Props) {
   }, [status, props.refreshVersion]);
 
   useEffect(() => {
-    props.onDirtyChange(title.trim().length > 0 || body.trim().length > 0);
-  }, [body, title, props.onDirtyChange]);
+    props.onDirtyChange(title.trim().length > 0 || body.trim().length > 0 || editorDirty);
+  }, [body, title, editorDirty, props.onDirtyChange]);
 
   useEffect(() => {
     if (initialPathApplied.current || !props.initialPath) return;
@@ -184,6 +198,7 @@ export default function ChangesPanel(props: Props) {
   /** 常规列表多选：Ctrl / Meta 切换行选中，Shift 从锚点扩展范围，普通点击只预览并单选。 */
   const onRowClick = (event: ReactMouseEvent<HTMLDivElement>, side: Side, entry: StatusEntry, visible: StatusEntry[]) => {
     event.currentTarget.parentElement?.focus({ preventScroll: true });
+    if (editor && editorDirty && entry.path !== editor.path) { props.setMessage("请先保存或取消当前文件编辑"); return; }
     if (entry.status === "conflicted") { props.onOpenConflict(); return; }
     if (event.shiftKey) {
       const anchor = selectionAnchor.current[side];
@@ -290,6 +305,103 @@ export default function ChangesPanel(props: Props) {
   const sidePathsUnder = (side: Side, dir: string) => scoped(side === "staged" ? status.staged : status.unstaged)
     .filter((entry) => entry.path.startsWith(`${dir}/`))
     .map((entry) => entry.path);
+  /** 右键批量范围：右键行在所在侧多选内时作用于整个选择，否则只作用于该行。 */
+  const menuEntries = (side: Side, entry: StatusEntry) => {
+    const entries = side === "staged" ? status.staged : status.unstaged;
+    const targets = selected[side].has(entry.path) ? selected[side] : new Set([entry.path]);
+    return entries.filter((item) => targets.has(item.path));
+  };
+  /** 工作区文本文件可在 Diff 面板内编辑；暂存 / 未暂存预览都编辑同一份工作区内容。 */
+  const canEditPreview = !!preview?.file
+    && preview.file.status !== "deleted"
+    && preview.file.status !== "conflicted"
+    && !preview.file.isBinary
+    && !preview.file.truncated;
+
+  // 选中可编辑的工作区文本文件时直接进入编辑器；同一文件的状态刷新不重载草稿。
+  useEffect(() => {
+    const file = preview?.file;
+    if (!file) return;
+    if (!canEditPreview) {
+      editorPathRef.current = null;
+      setEditor(null);
+      setEditorDirty(false);
+      setPreviewMode("diff");
+      return;
+    }
+    const pathChanged = editorPathRef.current !== file.path;
+    if (pathChanged) {
+      editorPathRef.current = file.path;
+      setEditor(null);
+      setEditorDirty(false);
+      setEditorError("");
+      // 未暂存文件默认直接编辑；已暂存文件先看只读差异，需要时再切到编辑。
+      setPreviewMode(preview.side === "unstaged" ? "edit" : "diff");
+    } else if (previewMode !== "edit" || editor) {
+      return;
+    }
+    let alive = true;
+    setEditorBusy(true); setEditorError("");
+    Promise.all([
+      api.readWorktreeFile(repoPath, file.path),
+      api.readIndexFile(repoPath, file.oldPath ?? file.path).catch(() => null),
+    ]).then(([worktree, baseline]) => {
+      if (!alive) return;
+      if (worktree.binary) {
+        setEditorError("二进制文件不支持在面板内编辑");
+        setPreviewMode("diff");
+        return;
+      }
+      const baselineNote = !baseline
+        ? "暂存区版本读取失败，仅显示工作区内容。"
+        : baseline.binary
+          ? "暂存区版本为二进制文件，无法显示。"
+          : baseline.truncated
+            ? "暂存区版本超过 2 MiB，无法完整显示。"
+            : baseline.content === ""
+              ? "暂存区为空（新文件或空文件）。"
+              : undefined;
+      setEditor({
+        path: file.path,
+        content: worktree.content,
+        baseline: baseline && !baseline.binary && !baseline.truncated ? baseline.content : "",
+        baselineNote,
+        fingerprint: worktree.fingerprint,
+      });
+      setEditorDirty(false);
+    }).catch((reason) => {
+      if (!alive) return;
+      setEditorError(String(reason));
+      setPreviewMode("diff");
+      messageRef.current(String(reason));
+    }).finally(() => {
+      if (alive) setEditorBusy(false);
+    });
+    return () => { alive = false; };
+  }, [preview?.file?.path, canEditPreview, previewMode, editor, repoPath]);
+
+  const saveEditor = async (content: string) => {
+    if (!editor || editorBusy) return;
+    setEditorBusy(true); setEditorError("");
+    try {
+      const result = await api.saveWorktreeFile(repoPath, editor.path, content, editor.fingerprint);
+      // 保持编辑视图，用新内容 / 指纹重挂编辑器，撤销栈从保存点重新开始。
+      setEditor((current) => current ? { ...current, content, fingerprint: result.fingerprint } : current);
+      setEditorDirty(false);
+      props.setMessage("文件已保存");
+      props.onRefresh();
+    } catch (reason) {
+      setEditorError(String(reason));
+      props.setMessage(String(reason));
+    } finally {
+      setEditorBusy(false);
+    }
+  };
+
+  const cancelEditor = () => {
+    setEditor(null); setEditorDirty(false); setEditorError("");
+    setPreviewMode("diff");
+  };
 
   const doCommit = () => {
     if (busy) return;
@@ -432,7 +544,15 @@ export default function ChangesPanel(props: Props) {
               aria-selected={selected[side].has(row.value.path)}
               onClick={(event) => onRowClick(event, side, row.value, visibleFiles)}
               onDoubleClick={() => { if (row.value.status !== "conflicted") stagePaths(side, [row.value.path]); }}
-              onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, side, kind: "file", entry: row.value }); }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                // 右击未选中的行时切换为单选；右击多选内的行保留整个选择供批量操作。
+                if (!selected[side].has(row.value.path)) {
+                  selectionAnchor.current[side] = row.value.path;
+                  setSelected((prev) => ({ ...prev, [side]: new Set([row.value.path]) }));
+                }
+                setMenu({ x: e.clientX, y: e.clientY, side, kind: "file", entry: row.value });
+              }}
               title={row.value.path}
             >
               <TreeIndents depth={fileRowIndent(row.depth)} />
@@ -447,6 +567,14 @@ export default function ChangesPanel(props: Props) {
       </div>
     </section>;
   };
+
+  const contextEntries = menu?.kind === "file" ? menuEntries(menu.side, menu.entry) : [];
+  const contextActionable = contextEntries.filter((entry) => entry.status !== "conflicted");
+  const contextUntracked = menu?.kind === "file" && menu.side === "unstaged"
+    ? contextEntries.filter((entry) => entry.status === "new") : [];
+  const contextDiscardable = menu?.kind === "file" && menu.side === "unstaged"
+    ? contextEntries.filter((entry) => entry.status !== "new" && entry.status !== "conflicted") : [];
+  const contextHasNew = contextActionable.some((entry) => entry.status === "new");
 
   return (
     <div className="changes-panel">
@@ -486,21 +614,41 @@ export default function ChangesPanel(props: Props) {
       </div>
       <SplitHandle direction="vertical" label="调整变更文件列表宽度" onResize={(delta) => props.onWidth(Math.max(0, props.width + delta))} onReset={() => props.onWidth(420)} />
       <div className="changes-preview">
-        {preview?.file ? <DiffView
-          files={[preview.file]}
-          loadFile={loadPreviewFile}
-          highlightEnabled={props.highlightEnabled}
-          onFileAction={props.onFileAction}
-          showFileHeader={false}
-          showStats
+        {editor && <div className="preview-slot" style={{ display: previewMode === "edit" || !preview?.file ? undefined : "none" }}>
+          <FileEditorPanel
+            key={`${editor.path}:${editor.fingerprint}`}
+            file={editor}
+            busy={editorBusy}
+            error={editorError}
+            onChangeDirty={setEditorDirty}
+            onSave={(content) => void saveEditor(content)}
+            onCancel={cancelEditor}
+            onShowDiff={preview?.file ? () => setPreviewMode("diff") : undefined}
+          />
+        </div>}
+        {preview?.file && (previewMode === "diff" || (!editor && !canEditPreview)) && <div className="preview-slot">
+          <DiffView
+            files={[preview.file]}
+            loadFile={loadPreviewFile}
+            highlightEnabled={props.highlightEnabled}
+            onFileAction={props.onFileAction}
+            showFileHeader={false}
+            showStats
+            onEdit={canEditPreview ? () => setPreviewMode("edit") : undefined}
 
-          hunkActions={preview.file.status !== "conflicted" ? {
-            staged: preview.side === "staged",
-            busy,
-            onStageHunk: (f, idx) => applyHunk(f, idx, preview.side === "staged" ? "unstage" : "stage"),
-            onDiscardHunk: preview.side === "unstaged" && preview.file.status !== "new" ? (f, idx) => applyHunk(f, idx, "discard") : undefined,
-          } : undefined}
-        /> : preview ? previewError ? <div className="empty-state" role="alert">{previewError}</div> : <div className="empty-state"><span className="spinner" /><span>diff 加载中…</span></div> : <div className="empty-state"><Icon name="file" size={28} /><strong>选择一个文件</strong><span>查看工作区或暂存区差异</span></div>}
+            hunkActions={preview.file.status !== "conflicted" ? {
+              staged: preview.side === "staged",
+              busy,
+              onStageHunk: (f, idx) => applyHunk(f, idx, preview.side === "staged" ? "unstage" : "stage"),
+              onDiscardHunk: preview.side === "unstaged" && preview.file.status !== "new" ? (f, idx) => applyHunk(f, idx, "discard") : undefined,
+            } : undefined}
+          />
+        </div>}
+        {!editor && preview?.file && previewMode === "edit" && canEditPreview && <div className="empty-state"><span className="spinner" /><span>正在读取工作区文件…</span></div>}
+        {!editor && preview && !preview.file && (previewError
+          ? <div className="empty-state" role="alert">{previewError}</div>
+          : <div className="empty-state"><span className="spinner" /><span>diff 加载中…</span></div>)}
+        {!editor && !preview && <div className="empty-state"><Icon name="file" size={28} /><strong>选择一个文件</strong><span>查看工作区或暂存区差异</span></div>}
       </div>
       {menu && <ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} ariaLabel={menu.kind === "dir" ? `目录 ${menu.dir} 操作` : `${menu.entry.path} 操作`} items={menu.kind === "dir" ? [
         { id: "stage-dir", label: menu.side === "staged" ? "取消暂存目录下全部文件" : "暂存目录下全部文件", onSelect: () => stagePaths(menu.side, sidePathsUnder(menu.side, menu.dir)) },
@@ -515,13 +663,15 @@ export default function ChangesPanel(props: Props) {
           { id: "ignore-dir", label: "添加到 ignore…", onSelect: () => setIgnoreTarget({ relativePath: menu.dir, scope: "directory" }) },
         ] : []),
       ] : [
-        ...(menu.entry.status !== "conflicted" ? [{ id: "stage", label: menu.side === "staged" ? "取消暂存" : "暂存", onSelect: () => stagePaths(menu.side, [menu.entry.path]) }] : [{ id: "resolve", label: "解决冲突", icon: "conflict" as const, onSelect: props.onOpenConflict }]),
+        ...(menu.entry.status !== "conflicted"
+          ? [{ id: "stage", label: `${menu.side === "staged" ? "取消暂存" : "暂存"}${contextActionable.length > 1 ? ` ${contextActionable.length} 个文件` : ""}`, disabled: contextActionable.length === 0, onSelect: () => stagePaths(menu.side, contextActionable.map((entry) => entry.path)) }]
+          : [{ id: "resolve", label: "解决冲突", icon: "conflict" as const, onSelect: props.onOpenConflict }]),
         { id: "open", label: "打开文件", icon: "external", onSelect: () => props.onPathAction("open", menu.entry.path) },
         { id: "reveal", label: "在文件管理器中显示", icon: "folder", onSelect: () => props.onPathAction("reveal", menu.entry.path) },
         { id: "copy", label: "复制相对路径", icon: "copy", onSelect: () => props.onPathAction("copy-path", menu.entry.path) },
         ...(menu.entry.status !== "conflicted" ? [
           { id: "sep-restore", separator: true },
-          { id: "restore", label: "还原更改…", danger: true, onSelect: () => restorePaths([menu.entry.path], menu.entry.status === "new", menu.entry.path) },
+          { id: "restore", label: contextActionable.length > 1 ? `还原 ${contextActionable.length} 个文件的更改…` : "还原更改…", danger: true, disabled: contextActionable.length === 0, onSelect: () => restorePaths(contextActionable.map((entry) => entry.path), contextHasNew, contextActionable.length > 1 ? `${contextActionable.length} 个文件` : menu.entry.path) },
         ] : []),
         ...(menu.side === "unstaged" ? [
           { id: "sep-ignore", separator: true },
@@ -531,10 +681,9 @@ export default function ChangesPanel(props: Props) {
             label: `忽略同类后缀 (*.${menu.entry.path.split(".").pop()})…`,
             onSelect: () => setIgnoreTarget({ relativePath: menu.entry.path, scope: "file", initialPattern: `*.${menu.entry.path.split(".").pop()}` }),
           }] : []),
-          { id: "sep", separator: true },
-          menu.entry.status === "new"
-            ? { id: "delete", label: "删除未跟踪文件…", danger: true, onSelect: () => props.onDiscard([menu.entry.path], true) }
-            : { id: "discard", label: "丢弃未暂存变更…", danger: true, onSelect: () => props.onDiscard([menu.entry.path], false) },
+          ...(contextUntracked.length > 0 || contextDiscardable.length > 0 ? [{ id: "sep", separator: true }] : []),
+          ...(contextUntracked.length > 0 ? [{ id: "delete", label: contextUntracked.length > 1 ? `删除 ${contextUntracked.length} 个未跟踪文件…` : "删除未跟踪文件…", danger: true, onSelect: () => props.onDiscard(contextUntracked.map((entry) => entry.path), true) }] : []),
+          ...(contextDiscardable.length > 0 ? [{ id: "discard", label: contextDiscardable.length > 1 ? `丢弃 ${contextDiscardable.length} 个文件的未暂存变更…` : "丢弃未暂存变更…", danger: true, onSelect: () => props.onDiscard(contextDiscardable.map((entry) => entry.path), false) }] : []),
         ] : []),
       ]} />}
       {ignoreTarget && <IgnorePathDialog

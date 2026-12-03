@@ -29,7 +29,7 @@ import type {
   RemoteInfo, CommandLogEntry, GrepMatch, MergeMode, PullMode, CloneProgress, CloneOptions, RemoteProgress,
   RepoStatusSummary, RepoChanged, WatchSync,
   Statistics,
-  PatchFileInfo, PatchApplyState, FileContent,
+  PatchFileInfo, PatchApplyState, FileContent, EditableFile, FileWriteResult,
   BranchDeleteStatus,
   RepoFileTarget, GitMaintenanceAction,
 } from "./types";
@@ -302,6 +302,10 @@ export const api = {
   checkoutRevision: (path: string, oid: string, force = false) => writeInvoke<string>("checkout_revision", { path, oid, force }),
   openDifftool: (path: string, file: string, staged: boolean) => invoke<string>("open_difftool", { path, file, staged }),
   getFileContent: (path: string, file: string, oid?: string) => invoke<FileContent>("get_file_content", { path, file, oid }),
+  readWorktreeFile: (path: string, file: string) => invoke<EditableFile>("read_worktree_file", { path, file }),
+  readIndexFile: (path: string, file: string) => invoke<FileContent>("read_index_file", { path, file }),
+  saveWorktreeFile: (path: string, file: string, content: string, expectedFingerprint?: string) =>
+    writeInvoke<FileWriteResult>("save_worktree_file", { path, file, content, expectedFingerprint: expectedFingerprint ?? null }),
   listTrackedFiles: (path: string) => invoke<string[]>("list_tracked_files", { path }),
   listHeadFiles: (path: string) => invoke<string[]>("list_head_files", { path }),
   previewPatch: (path: string, patchPath: string) => invoke<PatchPreview>("preview_patch", { path, patchPath }),
