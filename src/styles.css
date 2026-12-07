@@ -43,7 +43,7 @@ kbd { font: 11px Consolas, monospace; }
 .strike { text-decoration: line-through; color: var(--muted); }
 .app { display: flex; flex-direction: column; height: 100vh; min-width: 0; }
 .toolbar-spacer { flex: 1; }
-.spinner { display: inline-block; width: 13px; height: 13px; border: 2px solid color-mix(in srgb, currentColor 25%, transparent); border-top-color: currentColor; border-radius: 50%; animation: spin .8s linear infinite; flex: 0 0 auto; }
+.spinner { display: inline-block; width: 13px; height: 13px; border: 2px solid color-mix(in srgb, currentColor 25%, transparent); border-top-color: currentColor; border-radius: 50%; animation: spin 1.2s linear infinite; flex: 0 0 auto; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* 顶部栏（自绘，替代系统标题框） */
