@@ -401,20 +401,14 @@ kbd { font: 11px Consolas, monospace; }
 .tree-indent { width: 14px; }
 .changes-preview { flex: 1; min-width: 0; overflow: hidden; }
 .preview-slot { height: 100%; min-width: 0; min-height: 0; }
-/* 提交界面的工作区文件编辑器：并排时左侧基线只读，右侧可编辑。 */
-.file-editor { display: flex; flex-direction: column; height: 100%; min-width: 0; min-height: 0; }
-.file-editor-toolbar { flex: 0 0 auto; }
-.file-editor-save { height: 24px; padding: 0 8px; }
-.file-editor-body { flex: 1; display: flex; min-width: 0; min-height: 0; }
-.file-editor-body.inline { flex-direction: column; }
-.file-editor-pane { display: flex; flex-direction: column; flex: 1 1 50%; min-width: 0; min-height: 0; }
-.file-editor-pane + .file-editor-pane { border-left: 1px solid var(--border); }
-.file-editor-pane-header { flex: 0 0 auto; padding: 4px 10px; border-bottom: 1px solid var(--border); background: var(--surface); color: var(--muted); font-size: 11px; }
-.file-editor-baseline { flex: 1; margin: 0; padding: 8px 10px; overflow: auto; background: var(--bg); color: var(--muted); white-space: pre; font: 12px/20px Consolas, "Microsoft YaHei", monospace; }
-.file-editor-edit { flex: 1; display: flex; min-height: 0; overflow: hidden; background: var(--bg); }
-.editor-gutter { flex: 0 0 44px; margin: 0; padding: 8px 6px; overflow: hidden; border-right: 1px solid var(--border); color: var(--muted); text-align: right; white-space: pre; font: 12px/20px Consolas, monospace; user-select: none; }
-.file-editor-textarea { flex: 1; min-width: 0; height: 100%; margin: 0; padding: 8px 10px; border: 0; border-radius: 0; outline: none; background: transparent; color: var(--fg); white-space: pre; overflow: auto; resize: none; font: 12px/20px Consolas, "Microsoft YaHei", monospace; tab-size: 4; }
-.file-editor .inline-error { margin: 8px 12px 0; }
+/* Diff 原地编辑：新侧行 contenteditable；只读 Diff 也能点击聚焦 / 选中文本。 */
+.diff-patch:focus { outline: none; }
+.diff-patch:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.diff-text-editable { flex: 1; min-width: 4px; min-height: 20px; outline: none; cursor: text; white-space: pre; }
+.diff-text-editable:focus { background: rgba(101, 169, 245, .14); box-shadow: inset 0 0 0 1px rgba(101, 169, 245, .32); }
+.diff-line.wrapped .diff-text-editable { white-space: pre-wrap; overflow-wrap: anywhere; }
+.diff-dirty-hint { padding: 0 6px; border-radius: 8px; background: rgba(229, 192, 123, .16); color: var(--yellow); font-size: 11px; line-height: 20px; white-space: nowrap; }
+.diff-save-button { height: 24px; padding: 0 8px; gap: 4px; font-size: 12px; }
 .commit-box { position: relative; display: flex; flex-direction: column; gap: 5px; padding: 7px; border-top: 1px solid var(--border); }
 .commit-box textarea { resize: none; }
 .commit-title-count { display: flex; align-items: center; justify-content: flex-end; gap: 8px; color: var(--muted); font-size: 11px; }

@@ -44,6 +44,8 @@ export interface PatchLine {
   hunkIndex: number | null;
   oldLine: number | null;
   newLine: number | null;
+  /** 新侧行在完整文件行数组中的下标（可编辑 Diff 用；删除行没有新侧内容）。 */
+  newIndex?: number | null;
 }
 
 export interface HunkInfo {
@@ -92,11 +94,14 @@ export function parsePatch(patch: string): ParsedPatch {
     }
     const hunk = hunkIndex >= 0 ? hunkIndex : null;
     if (kind === "add") {
-      lines.push({ kind: "add", text, content: text.slice(1), sourceIndex, hunkIndex: hunk, oldLine: null, newLine: newLine++ });
+      lines.push({ kind: "add", text, content: text.slice(1), sourceIndex, hunkIndex: hunk, oldLine: null, newLine: newLine, newIndex: newLine - 1 });
+      newLine += 1;
     } else if (kind === "del") {
       lines.push({ kind: "del", text, content: text.slice(1), sourceIndex, hunkIndex: hunk, oldLine: oldLine++, newLine: null });
     } else {
-      lines.push({ kind: "ctx", text, content: text.startsWith(" ") ? text.slice(1) : text, sourceIndex, hunkIndex: hunk, oldLine: oldLine++, newLine: newLine++ });
+      lines.push({ kind: "ctx", text, content: text.startsWith(" ") ? text.slice(1) : text, sourceIndex, hunkIndex: hunk, oldLine: oldLine, newLine: newLine, newIndex: newLine - 1 });
+      oldLine += 1;
+      newLine += 1;
     }
   }
   return { lines, hunks };

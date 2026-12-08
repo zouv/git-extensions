@@ -32,7 +32,7 @@ React (src/) ──invoke──> Rust 命令 (src-tauri/src/git/*) ──读─�
 | 任务类型 | 该读（仅限） | 可忽略 | 入口小节 |
 |---|---|---|---|
 | 改提交日志 / 分支图数据 | `src-tauri/src/git/log.rs`、`src/components/RevisionGrid.tsx` | 其它后端模块、diff / changes 组件 | §2.1、§3；`ui-workspace §1–§2` |
-| 改 diff 获取或渲染 | `src-tauri/src/git/diff.rs`、`src/components/DiffView.tsx`、`src/viewState.ts` 与调用方 loader | log.rs、写路径 | §2、§3、§4；`ui-workspace §1–§3` |
+| 改 diff 获取或渲染 | `src-tauri/src/git/diff.rs`、`src/components/DiffView.tsx`、`src/diffEdit.ts`、`src/viewState.ts` 与调用方 loader | log.rs、写路径 | §2、§3、§4；`ui-workspace §1–§3` |
 | 改暂存 / 提交 / 分支 / 远程 / Worktree / Merge / Bisect 或写调度 | `src-tauri/src/git/cli.rs`、`commands.rs`、`operations.rs`、`repo.rs`；`src/api.ts`、`repoOperations.ts` / `useRepoBusy.ts` 与对应写操作组件 | 读路径模块 | §2、§3、§4；`ui-workspace §1–§2`；`ui-dialogs §1` |
 | 改提交搜索 / 代码搜索 / 导出补丁与归档 / 命令日志 | `src-tauri/src/git/history.rs`、`cli.rs`、`commands.rs`；`src/components/{Search,CommandLog}Dialog.tsx`、`RevisionGrid.tsx` | 分支图渲染与写锁 | §2、§4；`ui-workspace §1–§2` |
 | 改后台读调度 / 失效与刷新 | `operations.rs`、`commands.rs`、`log.rs`、`status.rs`；`src/api.ts`、`repoOperations.ts`、`RepoWorkspace.tsx`、`ChangesPanel.tsx`、`tabStatus.ts` | 无关写组件 | §2、§3、§7；`ui-workspace §3` |
@@ -190,6 +190,7 @@ React (src/) ──invoke──> Rust 命令 (src-tauri/src/git/*) ──读─�
 | 前端 → 后端 | `stash_apply` / `stash_drop` | 合法 stash@{n} + expectedOid，索引移动或对象变化时拒绝过期选择 |
 | 前端 → 后端 | `get_contained_in` / `tag_list` / `submodule_list` / `worktree_list` / `get_ahead_behind` | 只读；contained-in 的分支 / 标签各限 100 条 |
 | 前端 → 后端 | `blame_file` / `file_log` / `list_head_files` / `get_file_content` | blame 可选 oid 指定版本，默认对真实工作区 buffer 计算，未提交行 OID 为零；file_log 经 CLI --follow + NUL 字段协议，FileLogEntry.filePath 为该提交时期路径；list_head_files 只列 HEAD 已提交文件；get_file_content 读取指定 revision 内容（2 MiB 截断） |
+| 前端 → 后端 | `read_worktree_file` / `read_index_file` / `save_worktree_file` | 未暂存 Diff 原地编辑：读工作区全文与指纹、暂存区基线；保存校验指纹；拒绝 `.git` / 目录 / 符号链接 / 二进制 / >2 MiB，不自动暂存 |
 
 **数据 / 单位约定**：时间戳为 Unix 秒，前端 `formatDate` 转本地时间；文件路径用 git 输出的 UTF-8 正斜杠形式；serde 结构统一 `rename_all = "camelCase"`；单 patch 512 KiB / 一次全量 patch 总计 4 MiB，单文件内容超过 8 MiB 则生成 patch 前跳过；超限置 truncated，不伪装 binary。
 
@@ -215,12 +216,12 @@ React (src/) ──invoke──> Rust 命令 (src-tauri/src/git/*) ──读─�
 
 ## 7. 易踩的坑 / 设计取舍
 
-- **写操作不走 git2**：libgit2 不执行 hooks，且部分行为与 CLI 有差异；所有写操作（stage/commit/branch）经 `cli.rs` 派生 `git -C <path>`，stderr 原样上抛。
+- **写操作不走 git2**：libgit2 不执行 hooks；所有写操作（stage/commit/branch）经 `cli.rs` 派生 `git -C <path>`，stderr 原样上抛。
 - **不缓存 Repository / 不做全局命令缓存**：每次按路径重新打开，避免 Git Extensions 那种缓存键不含工作目录导致跨仓库串数据的问题。
 - **GUI 下派生 CLI 必须 `CREATE_NO_WINDOW`**（Windows），否则每次写操作闪控制台窗口。
 - **无 HEAD 的新仓库**：`restore --staged` 会失败，`unstage_files` 自动退回 `reset -q --`。
 - **diff 先限内容再限输出**：单文件 >8 MiB 在 Patch 前检查 delta / ODB header / 工作区元数据并跳过，单 patch 512 KiB、合计 4 MiB；超限是 truncated，不伪装 binary。Patch 生成后才能确定二进制，文件清单不能假定最终 binary 分类。
-- **默认 revwalk 起点是 HEAD + refs（排除内部备份与重写备份）**：detached 也必须 push HEAD；refs 先 peel_to_commit，annotated tag 不能直接 push。排除 `refs/git-extensions/backups/` 与 `refs/original/`，并跳过符号引用（如 `origin/HEAD`），避免被 reset / drop / filter-branch 重写掉的旧提交混入日常日志；删除分支只删分支本身，不隐式清理 `refs/original`。空仓库发空 done。
+- **默认 revwalk 起点是 HEAD + refs（排除内部备份）**：detached 也必须 push HEAD；refs 先 peel_to_commit，annotated tag 不能直接 push。排除 `refs/git-extensions/backups/` 与 `refs/original/`，并跳过符号引用（如 `origin/HEAD`），避免重写掉的旧提交混入日志；删除分支只删分支本身，不隐式清理 `refs/original`。空仓库发空 done。
 - **分支删除预检按 `git branch -d` 语义**：有可解析 upstream 时只比较 upstream，否则回退 HEAD，不能对两者取 OR；`get_branch_delete_status` 只是确认框的 UI 提示，最终安全边界仍是 `-d/-D` 的复核。目录删除必须基于全量分支列表（不受左侧过滤 / 分页影响）并按 `prefix/` 前缀包含嵌套；本地目录含当前 HEAD 时禁止整目录删除，远程目录逐个 `push --delete`，批量部分失败后必须刷新视图并保留失败明细。写操作开始时 `writeInvoke` 作废同仓库在途读取，删除后刷新不能复用写前结果；删除当前历史过滤的 ref 时清空 `leftRef`，否则提交图会带着失效 revspec 加载。
 - **Push 失败绝不更换目标**：无 upstream 时显式选择目标并校验 branch / HEAD；已有 upstream 的普通 Push 尊重 Git 配置。认证、网络、非快进等失败必须原样返回，不能当作首次推送 fallback。
 - **写锁不可重入**：一个用户操作的内部步骤共用 RAII lease（例如冲突保存后 stage），不能再调用会申请锁的公共写入口；新增写 IPC 必须接入后端调度与前端 `writeInvoke`。
@@ -231,11 +232,11 @@ React (src/) ──invoke──> Rust 命令 (src-tauri/src/git/*) ──读─�
 - **日志流线程必须捕获 panic**：`start_log` 用 `catch_unwind` 包裹 `run_log`，发生 panic 时回传 `error` 批次；否则线程静默退出，前端永远收不到 `done` / `error`，界面卡在「加载中」。`app.emit` 失败也要 `eprintln!`，不能 `let _ =` 静默吞掉。
 - **Tauri 2 事件权限必须显式声明**：前端 `listen("log-batch")` 需要 `core:event:allow-listen`，否则权限拒绝导致提交图一直「加载中」；权限配置在 `src-tauri/capabilities/default.json`。
 - **自动化复测入口**：开发模式 VITE_TEST_REPO 自动打开夹具，不写打开页签、最近仓库、上次仓库、行为设置或布局；关键状态通过 report_frontend_state 写后端临时日志。构建 / 单测不能替代 GUI、高 DPI 与 macOS 验收。
-- **Reset / Rebase 备份只保存原 HEAD**：不是未提交文件备份。Hard 必须 clean，ignored 阻挡也检查；备份引用保留可达提交但不会进入默认日志。应用内部写锁与指纹校验不消除外部进程竞态；不要擅自执行 force push。
+- **Reset / Rebase 备份只保存原 HEAD**：不是未提交文件备份。Hard 必须 clean，ignored 阻挡也检查；备份引用保留可达提交但不进入默认日志。内部写锁与指纹校验不消除外部进程竞态；不要擅自 force push。
 - **Stash 选择不是稳定索引**：应用 / 弹出 / 删除必须校验 expectedOid，stash@{n} 变动后拒绝旧预览；不能只凭索引误操作另一条。
 - **文件历史路径属于对应提交**：--follow 的 rename 状态用 NUL 分隔解析，不用作者 / subject 可包含的文本哨兵；返回 filePath，查看历史 diff 使用该时期路径并从清单取得 oldPath。
 - **图标资源必须跨平台齐全**：即使 bundle 未显式引用，`generate_context!` 在非 Windows 构建也需要 PNG；`icons/` 同时保留 ICO / PNG / ICNS，并在 bundle 配置中引用。应用图标只改 `docs/icons/git-extensions.svg`，要重新生成并同步 `src-tauri/icons/`，不要只替换某一个尺寸。
-- **窗口启动请求必须可重复读取**：`get_window_bootstrap` 不能 `mem::take` 初始请求，否则 WebView 刷新（F5 / Ctrl+R）后拿不到动作，窗口停在「无法启动窗口」；`WindowSession` 分离 `initial` 与 `pending`，前端同时在捕获阶段拦截 F5 / Ctrl+R。轻量窗口隐藏创建，若前端页面加载失败会永远不显示，`show_after_timeout` 3 秒兜底 show，至少能看到错误页。
+- **窗口启动请求必须可重复读取**：`get_window_bootstrap` 不能 `mem::take` 初始请求，否则 WebView 刷新后拿不到动作、停在「无法启动窗口」；`WindowSession` 分离 `initial` 与 `pending`，前端同时在捕获阶段拦截 F5 / Ctrl+R。轻量窗口隐藏创建，若前端页面加载失败会永远不显示，`show_after_timeout` 3 秒兜底 show，至少能看到错误页。
 - **前端交互取舍见分册**：顶部栏 / 页签 / 页签状态 / 分组 / 启动恢复 / 草稿 / 读取去重等见 `ui-*` §5；窗口生命周期与 capabilities 以本节和后端代码为准。
 - **窄窗布局用容器查询，侧栏宽度不设上限**：提交图列与工具栏溢出规则见 `ui-workspace §5`；不要恢复固定 `min-width:500`。左侧导航、右侧检查器与变更文件面板可自由拖拽，已移除 160–360 / 180–720 / 300–720 夹取与 CSS 上限，不要恢复。历史布局见 `ui-workspace §3`。
 - **Explorer 菜单 / 目录作用域提交**：动作上下文、16 项整树上限、遗留键清理与 `commit_ex_scoped` 临时 index 见 [`arch/explorer.md`](./arch/explorer.md)；`git stash push -u` 不能带 `--literal-pathspecs`。

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { MouseEvent as ReactMouseEvent } from "react";
+import type { ClipboardEvent as ReactClipboardEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react";
 import type { FileDiff } from "../types";
 import {
   activeHunkIndex, buildDiffOverviewRanges, buildFileTreeRows, buildInlineRows, buildSplitRows,
   diffWindow, fileRowIndent, isHunkRow, parsePatch, selectedFileIndex,
 } from "../viewState";
 import type { FileTreeRow, InlineRow, PatchLine, SplitRow } from "../viewState";
+import { buildEditablePatch, normalizeEol, parseEditableText, serializeEditableText } from "../diffEdit";
+import type { EditableTextModel } from "../diffEdit";
 import { getDiffPrefs, setDiffPrefs, subscribeDiffPrefs, updateDiffPrefs } from "../diffPrefs";
 import type { DiffMode } from "../diffPrefs";
 import { languageForPath } from "../languages";
@@ -13,11 +15,15 @@ import type { HighlightResponse } from "../highlight.worker";
 import FileListViewControl, { useChangesViewMode } from "./FileListViewControl";
 import ContextMenu from "../ui/ContextMenu";
 import Icon from "../ui/Icon";
+import InlineError from "../ui/InlineError";
+import { useConfirm } from "../ui/Confirm";
 import { splitFilePath, TreeDisclosure, TreeFolderIcon, TreeIndents } from "../ui/FileTree";
 
 const LINE_H = 20;
 const MAX_HIGHLIGHT_LINES = 5000;
 const MAX_FILE_ROWS = 500;
+const UNDO_GROUP_MS = 400;
+const MAX_UNDO_SNAPSHOTS = 200;
 
 export type FileAction = "history" | "blame" | "open" | "reveal" | "copy-path";
 type LineMenu = { x: number; y: number; path: string; line: number; text: string };
@@ -25,8 +31,24 @@ type LineMenu = { x: number; y: number; path: string; line: number; text: string
 export interface HunkActions {
   staged: boolean;
   busy?: boolean;
-  onStageHunk: (file: FileDiff, hunkIndex: number) => void;
-  onDiscardHunk?: (file: FileDiff, hunkIndex: number) => void;
+  /** patchText：原地编辑时由本地 diff 生成，确保 hunk 下标与显示一致。 */
+  onStageHunk: (file: FileDiff, hunkIndex: number, patchText?: string) => void;
+  onDiscardHunk?: (file: FileDiff, hunkIndex: number, patchText?: string) => void;
+}
+
+/** 提交界面的工作区文件原地编辑：Diff 新侧直接可改，保存写回工作区。 */
+export interface WorktreeEditing {
+  path: string;
+  /** 工作区完整内容（读取时的基线）。 */
+  content: string;
+  /** 暂存区完整内容，用于在本地重算差异。 */
+  baseline: string;
+  /** 保存后变化；同时用于判断内容是否来自同一次读取。 */
+  fingerprint: string;
+  saving?: boolean;
+  error?: string;
+  onSave: (content: string) => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 interface Props {
@@ -42,13 +64,15 @@ interface Props {
   showStats?: boolean;
   /** 工作区 / 暂存区预览时的 Hunk 级暂存、取消暂存与丢弃操作。 */
   hunkActions?: HunkActions;
-  /** 提交界面的工作区文件编辑入口；传入时在工具栏显示编辑按钮。 */
-  onEdit?: () => void;
+  /** 传入时进入原地编辑：只有提交界面的未暂存 Diff 会传，历史 Diff 始终只读。 */
+  editing?: WorktreeEditing;
+  /** 编辑数据加载失败等非保存错误，在工具栏下方提示。 */
+  notice?: string;
 }
 
 type DisplayRow = FileTreeRow<FileDiff>;
 
-export default function DiffView({ files, loading, highlightEnabled = true, onFileAction, loadFile, showFileHeader = true, showStats = true, hunkActions, onEdit }: Props) {
+export default function DiffView({ files, loading, highlightEnabled = true, onFileAction, loadFile, showFileHeader = true, showStats = true, hunkActions, editing, notice }: Props) {
   const prefs = useSyncExternalStore(subscribeDiffPrefs, getDiffPrefs, getDiffPrefs);
   const { mode: diffMode, wrap, collapse, fullContext } = prefs;
   const [selected, setSelected] = useState(0);
@@ -75,24 +99,77 @@ export default function DiffView({ files, loading, highlightEnabled = true, onFi
   const selectedPath = useRef<string | null>(null);
   useEffect(() => { setSelected(selectedFileIndex(files, selectedPath.current)); }, [files]);
 
+  const editingKey = editing ? `${editing.path}\u0000${editing.fingerprint}` : "";
+  const editingKeyRef = useRef(editingKey);
+  const [draft, setDraft] = useState<EditableTextModel | null>(() => editing ? parseEditableText(editing.content) : null);
+  /** 只有行数 / 折叠结构变化时才重算本地 patch；普通输入只更新草稿文本。 */
+  const [structuralRev, setStructuralRev] = useState(0);
+  /** 撤销、还原或结构变化后，把草稿重新同步回 contenteditable DOM。 */
+  const [syncRev, setSyncRev] = useState(0);
+  const [focusToken, setFocusToken] = useState(0);
+  /** 历史栈在 ref 中维护，操作后 bump 一次用于刷新撤销 / 重做按钮。 */
+  const [, setHistoryRev] = useState(0);
+  const draftRef = useRef<EditableTextModel | null>(draft);
+  draftRef.current = draft;
+  const initialTextRef = useRef(editing ? serializeEditableText(parseEditableText(editing.content)) : "");
+  const historyRef = useRef<EditableTextModel[]>(draft ? [draft] : []);
+  const historyCursor = useRef(0);
+  const lastEditAt = useRef(0);
+  const lastLineRef = useRef(0);
+  const focusRequest = useRef<{ lineIndex: number; offset: number } | null>(null);
+  const confirm = useConfirm();
+  const editActive = !!editing && !!draft;
+  const draftText = useMemo(() => draft ? serializeEditableText(draft) : "", [draft]);
+  const dirty = editActive && draftText !== initialTextRef.current;
+  const canUndo = editActive && historyCursor.current > 0;
+  const canRedo = editActive && historyCursor.current < historyRef.current.length - 1;
+
+  useEffect(() => {
+    if (editingKeyRef.current === editingKey) return;
+    editingKeyRef.current = editingKey;
+    const model = editing ? parseEditableText(editing.content) : null;
+    initialTextRef.current = editing ? serializeEditableText(parseEditableText(editing.content)) : "";
+    draftRef.current = model;
+    setDraft(model);
+    historyRef.current = model ? [model] : [];
+    historyCursor.current = 0;
+    lastEditAt.current = 0;
+    setHistoryRev((value) => value + 1);
+    setStructuralRev((value) => value + 1);
+    setSyncRev((value) => value + 1);
+  }, [editing, editingKey]);
+  useEffect(() => { editing?.onDirtyChange?.(dirty); }, [dirty, editing?.onDirtyChange]);
+
   const manifestFile = files.length > 0 ? files[Math.min(selected, files.length - 1)] : null;
   const [loaded, setLoaded] = useState<{ source: FileDiff; fullContext: boolean; value: FileDiff | null } | null>(null);
   const [patchError, setPatchError] = useState("");
   const lazySequence = useRef(0);
   const loadedMatches = !!loaded && loaded.source === manifestFile && loaded.fullContext === fullContext;
-  // 清单已带 patch（如变更预览）且未要求完整上下文时直接使用，避免重复请求。
+  // 清单已带 patch（如变更预览）且未要求完整上下文时直接使用，避免重复请求；原地编辑由本地 patch 接管。
   const inlinePatch = !fullContext && !!manifestFile?.patch;
   const file = loadFile ? (loadedMatches ? loaded.value : inlinePatch ? manifestFile : null) : manifestFile;
-  const patchLoading = !!loadFile && !!manifestFile && !loadedMatches && !inlinePatch && !patchError;
+  const patchLoading = !!loadFile && !!manifestFile && !loadedMatches && !inlinePatch && !patchError && !editActive;
   useEffect(() => {
     const id = ++lazySequence.current; setPatchError("");
-    if (!loadFile || !manifestFile || inlinePatch) return;
+    if (!loadFile || !manifestFile || inlinePatch || editActive) return;
     loadFile(manifestFile, fullContext).then((value) => { if (id === lazySequence.current) setLoaded({ source: manifestFile, fullContext, value }); })
       .catch((e) => { if (id === lazySequence.current) { setPatchError(String(e)); setLoaded({ source: manifestFile, fullContext, value: null }); } });
     return () => { lazySequence.current++; };
-  }, [manifestFile, loadFile, fullContext, inlinePatch]);
+  }, [manifestFile, loadFile, fullContext, inlinePatch, editActive]);
 
-  const parsed = useMemo(() => parsePatch(file?.patch ?? ""), [file]);
+  const editablePatch = useMemo(() => {
+    if (!editActive || !editing || !draft) return null;
+    return buildEditablePatch(editing.path, editing.baseline, serializeEditableText(draft), fullContext);
+    // 普通输入只改草稿文本，不重建行结构；structuralRev 变化时才用最新草稿重算。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editActive, editing?.path, editing?.baseline, structuralRev, fullContext]);
+  const serverParsed = useMemo(() => parsePatch(file?.patch ?? ""), [file]);
+  const parsed = editablePatch ?? serverParsed;
+  /** 本地 patch 的新侧行数；末尾虚拟行的下标会等于它，需要重建结构后才能变成真实行。 */
+  const canonicalNewLineCount = useMemo(() => parsed.lines.reduce(
+    (max, line) => line.newIndex != null ? Math.max(max, line.newIndex + 1) : max,
+    0,
+  ), [parsed]);
   const additions = useMemo(() => parsed.lines.filter((line) => line.kind === "add").length, [parsed]);
   const deletions = useMemo(() => parsed.lines.filter((line) => line.kind === "del").length, [parsed]);
   const contentLines = useMemo(() => parsed.lines.filter((line) => line.kind === "add" || line.kind === "del" || line.kind === "ctx"), [parsed]);
@@ -100,11 +177,30 @@ export default function DiffView({ files, loading, highlightEnabled = true, onFi
   const visibleLines = useMemo(() => showFileHeader
     ? parsed.lines
     : parsed.lines.filter((line) => !(line.kind === "meta" && /^(diff --git|index |--- |\+\+\+ )/.test(line.text))), [parsed, showFileHeader]);
+  // 末尾换行对应的光标位置不在 canonical 行数组里：空文件或「最后一行是空串且无末尾换行」时，
+  // 补一行可编辑的末尾行，保证回车后光标能落在这里、继续输入。新侧行下标保持与草稿一致。
+  const editableVisibleLines = useMemo(() => {
+    if (!editActive || !draft) return visibleLines;
+    const trailingIndex = draft.lines.length === 0
+      ? 0
+      : !draft.trailingNewline && draft.lines[draft.lines.length - 1] === "" ? draft.lines.length - 1 : -1;
+    if (trailingIndex < 0) return visibleLines;
+    return [...visibleLines, {
+      kind: "add" as const,
+      text: "+",
+      content: "",
+      sourceIndex: -1,
+      hunkIndex: null,
+      oldLine: null,
+      newLine: trailingIndex + 1,
+      newIndex: trailingIndex,
+    } satisfies PatchLine];
+  }, [draft, editActive, visibleLines]);
   const displayRows = useMemo(
     () => diffMode === "inline"
-      ? buildInlineRows(visibleLines, collapse, expandedFolds)
-      : buildSplitRows(visibleLines, collapse, expandedFolds),
-    [collapse, diffMode, expandedFolds, visibleLines],
+      ? buildInlineRows(editableVisibleLines, collapse, expandedFolds)
+      : buildSplitRows(editableVisibleLines, collapse, expandedFolds),
+    [collapse, diffMode, editableVisibleLines, expandedFolds],
   );
   const hunkRows = useMemo(() => displayRows.reduce<number[]>((rows, row, index) => {
     if (isHunkRow(row)) rows.push(index);
@@ -265,7 +361,8 @@ export default function DiffView({ files, loading, highlightEnabled = true, onFi
     event.preventDefault();
     event.stopPropagation();
     const lineNo = side === "old" ? line.oldLine : side === "new" ? line.newLine : line.newLine ?? line.oldLine;
-    setLineMenu({ x: event.clientX, y: event.clientY, path: manifestFile?.path ?? file?.path ?? "", line: lineNo ?? 0, text: line.content });
+    const text = draft && line.newIndex != null ? draft.lines[line.newIndex] ?? "" : line.content;
+    setLineMenu({ x: event.clientX, y: event.clientY, path: manifestFile?.path ?? file?.path ?? "", line: lineNo ?? 0, text });
   };
 
   const resetPatchScroll = () => { setScrollTop(0); setActiveHunk(-1); if (patchRef.current) patchRef.current.scrollTop = 0; };
@@ -290,16 +387,235 @@ export default function DiffView({ files, loading, highlightEnabled = true, onFi
     return next;
   });
 
+  const cloneModel = (model: EditableTextModel): EditableTextModel => ({ lines: [...model.lines], trailingNewline: model.trailingNewline });
+  const pushHistory = (next: EditableTextModel, structural: boolean) => {
+    const now = Date.now();
+    const grouped = !structural && now - lastEditAt.current <= UNDO_GROUP_MS;
+    // 结构变化（换行 / 合并 / 粘贴）单独成一步，后续输入从新快照继续分组。
+    lastEditAt.current = structural ? 0 : now;
+    if (grouped && historyRef.current.length > 0) {
+      historyRef.current[historyCursor.current] = cloneModel(next);
+    } else {
+      historyRef.current = [...historyRef.current.slice(0, historyCursor.current + 1), cloneModel(next)];
+      historyCursor.current = historyRef.current.length - 1;
+      if (historyRef.current.length > MAX_UNDO_SNAPSHOTS) {
+        const drop = historyRef.current.length - MAX_UNDO_SNAPSHOTS;
+        historyRef.current = historyRef.current.slice(drop);
+        historyCursor.current = Math.max(0, historyCursor.current - drop);
+      }
+    }
+    setHistoryRev((value) => value + 1);
+  };
+  const requestFocus = (lineIndex: number, offset: number) => {
+    focusRequest.current = { lineIndex, offset };
+    setFocusToken((value) => value + 1);
+  };
+  const applyDraft = (
+    next: EditableTextModel,
+    options: { structural?: boolean; sync?: boolean; focus?: { lineIndex: number; offset: number } } = {},
+  ) => {
+    pushHistory(next, !!options.structural);
+    draftRef.current = next;
+    setDraft(next);
+    if (options.structural) setStructuralRev((value) => value + 1);
+    if (options.structural || options.sync) setSyncRev((value) => value + 1);
+    if (options.focus) requestFocus(options.focus.lineIndex, options.focus.offset);
+  };
+  const restoreHistory = (index: number) => {
+    const model = cloneModel(historyRef.current[index]);
+    draftRef.current = model;
+    setDraft(model);
+    setStructuralRev((value) => value + 1);
+    setSyncRev((value) => value + 1);
+    const lineIndex = Math.max(0, Math.min(lastLineRef.current, Math.max(0, model.lines.length - 1)));
+    requestFocus(lineIndex, model.lines[lineIndex]?.length ?? 0);
+  };
+  const undo = () => {
+    if (!editActive || historyCursor.current <= 0) return;
+    historyCursor.current -= 1;
+    lastEditAt.current = 0;
+    restoreHistory(historyCursor.current);
+  };
+  const redo = () => {
+    if (!editActive || historyCursor.current >= historyRef.current.length - 1) return;
+    historyCursor.current += 1;
+    lastEditAt.current = 0;
+    restoreHistory(historyCursor.current);
+  };
+  const saveEditable = () => {
+    if (!editing || !dirty || editing.saving) return;
+    const text = serializeEditableText(draftRef.current ?? parseEditableText(editing.content));
+    const eol = editing.content.includes("\r\n") ? "\r\n" : "\n";
+    editing.onSave(eol === "\r\n" ? text.replace(/\n/g, "\r\n") : text);
+  };
+  const revertEditable = async () => {
+    if (!editing || !dirty) return;
+    const ok = await confirm({
+      title: "放弃未保存的修改？",
+      body: `${editing.path} 的修改尚未保存。`,
+      confirmLabel: "放弃修改",
+      danger: true,
+    });
+    if (!ok) return;
+    const model = parseEditableText(editing.content);
+    draftRef.current = model;
+    setDraft(model);
+    historyRef.current = [model];
+    historyCursor.current = 0;
+    lastEditAt.current = 0;
+    setStructuralRev((value) => value + 1);
+    setSyncRev((value) => value + 1);
+  };
+  const updateLineText = (lineIndex: number, text: string, focus?: { lineIndex: number; offset: number }) => {
+    const current = draftRef.current;
+    if (!current) return;
+    const lines = [...current.lines];
+    const appended = lineIndex >= lines.length;
+    while (lines.length <= lineIndex) lines.push("");
+    lines[lineIndex] = text;
+    applyDraft({ ...current, lines }, { structural: appended || lineIndex >= canonicalNewLineCount, sync: true, focus });
+  };
+  const handleLineInput = (lineIndex: number, raw: string) => {
+    const current = draftRef.current;
+    if (!current) return;
+    lastLineRef.current = lineIndex;
+    const text = raw.replace(/\r\n?/g, "\n");
+    const lines = [...current.lines];
+    const appended = lineIndex >= lines.length;
+    while (lines.length <= lineIndex) lines.push("");
+    if (text.includes("\n")) {
+      // 粘贴 / 输入法一次性插入多行：拆成多行并重建 diff 结构。
+      const parts = text.split("\n");
+      lines.splice(lineIndex, 1, ...parts);
+      applyDraft({ ...current, lines }, {
+        structural: true,
+        focus: { lineIndex: lineIndex + parts.length - 1, offset: (parts[parts.length - 1] ?? "").length },
+      });
+      return;
+    }
+    lines[lineIndex] = text;
+    // 纯文本输入不重建结构，也不回写 DOM，避免打断光标 / 输入法；
+    // 末尾虚拟行首次输入需要重建为真实行，并恢复光标。
+    const structural = appended || lineIndex >= canonicalNewLineCount;
+    applyDraft({ ...current, lines }, {
+      structural,
+      sync: structural,
+      focus: structural ? { lineIndex, offset: text.length } : undefined,
+    });
+  };
+  const handleLineKeyDown = (event: ReactKeyboardEvent<HTMLSpanElement>, lineIndex: number) => {
+    const current = draftRef.current;
+    if (!current) return;
+    const element = event.currentTarget;
+    const lines = [...current.lines];
+    while (lines.length <= lineIndex) lines.push("");
+    const text = lines[lineIndex] ?? "";
+    if (event.key === "Enter") {
+      event.preventDefault();
+      const offset = caretOffset(element);
+      lines[lineIndex] = text.slice(0, offset);
+      lines.splice(lineIndex + 1, 0, text.slice(offset));
+      applyDraft({ ...current, lines }, { structural: true, focus: { lineIndex: lineIndex + 1, offset: 0 } });
+      return;
+    }
+    if (event.key === "Backspace") {
+      if (caretOffset(element) !== 0) return;
+      if (lineIndex === 0) { event.preventDefault(); return; }
+      event.preventDefault();
+      const previous = lines[lineIndex - 1] ?? "";
+      lines[lineIndex - 1] = previous + text;
+      lines.splice(lineIndex, 1);
+      applyDraft({ ...current, lines }, { structural: true, focus: { lineIndex: lineIndex - 1, offset: previous.length } });
+      return;
+    }
+    if (event.key === "Delete") {
+      const offset = caretOffset(element);
+      if (offset < text.length || lineIndex >= lines.length - 1) return;
+      event.preventDefault();
+      lines[lineIndex] = text + (lines[lineIndex + 1] ?? "");
+      lines.splice(lineIndex + 1, 1);
+      applyDraft({ ...current, lines }, { structural: true, focus: { lineIndex, offset: text.length } });
+      return;
+    }
+    if (event.key === "Tab") {
+      event.preventDefault();
+      const offset = caretOffset(element);
+      updateLineText(lineIndex, `${text.slice(0, offset)}  ${text.slice(offset)}`, { lineIndex, offset: offset + 2 });
+    }
+  };
+  const handleLinePaste = (event: ReactClipboardEvent<HTMLSpanElement>, lineIndex: number) => {
+    const current = draftRef.current;
+    if (!current) return;
+    // 编辑区只接受纯文本，避免富文本 HTML 注入 contenteditable。
+    event.preventDefault();
+    const clipboard = event.clipboardData.getData("text");
+    if (!clipboard) return;
+    const text = current.lines[lineIndex] ?? "";
+    const offset = caretOffset(event.currentTarget);
+    const parts = normalizeEol(clipboard).split("\n");
+    const lines = [...current.lines];
+    if (parts.length === 1) {
+      lines[lineIndex] = `${text.slice(0, offset)}${parts[0]}${text.slice(offset)}`;
+      applyDraft({ ...current, lines }, {
+        structural: lineIndex >= canonicalNewLineCount,
+        sync: true,
+        focus: { lineIndex, offset: offset + parts[0].length },
+      });
+      return;
+    }
+    const first = `${text.slice(0, offset)}${parts[0]}`;
+    const last = `${parts[parts.length - 1]}${text.slice(offset)}`;
+    const inserted = [first, ...parts.slice(1, -1), last];
+    lines.splice(lineIndex, 1, ...inserted);
+    applyDraft({ ...current, lines }, {
+      structural: true,
+      focus: { lineIndex: lineIndex + inserted.length - 1, offset: parts[parts.length - 1].length },
+    });
+  };
+  const handleEditorKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!editing) return;
+    const target = event.target as HTMLElement | null;
+    // 文件过滤等普通输入框保留浏览器原生撤销；只有 Diff 编辑区接管快捷键。
+    if (target?.closest("input, textarea, select") && !target.closest("[data-edit-line]")) return;
+    const mod = event.ctrlKey || event.metaKey;
+    if (!mod) return;
+    const key = event.key.toLowerCase();
+    if (key === "s") { event.preventDefault(); saveEditable(); }
+    else if (key === "z") { event.preventDefault(); if (event.shiftKey) redo(); else undo(); }
+    else if (key === "y") { event.preventDefault(); redo(); }
+  };
+  useLayoutEffect(() => {
+    const request = focusRequest.current;
+    if (!request) return;
+    const target = linesRef.current?.querySelector<HTMLElement>(`[data-edit-line="${request.lineIndex}"]`)
+      ?? linesRef.current?.querySelector<HTMLElement>("[data-edit-line]");
+    if (!target) return;
+    focusRequest.current = null;
+    target.scrollIntoView({ block: "nearest" });
+    placeCaret(target, request.offset);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusToken]);
+
   const renderContent = (line: PatchLine) => {
     const html = highlight.get(line.sourceIndex);
     const sign = line.kind === "add" ? "+" : line.kind === "del" ? "-" : " ";
+    const editableLine = !!editing && (line.kind === "add" || line.kind === "ctx") && line.newIndex != null;
     return <>
       <span className="diff-no diff-no-old">{line.oldLine ?? ""}</span>
       <span className="diff-no diff-no-new">{line.newLine ?? ""}</span>
       <span className="diff-sign">{sign}</span>
-      {html !== undefined
-        ? <span className="diff-text" dangerouslySetInnerHTML={{ __html: html }} />
-        : <span className="diff-text">{line.content || " "}</span>}
+      {editableLine && draft
+        ? <EditableText
+            lineIndex={line.newIndex as number}
+            text={draft.lines[line.newIndex as number] ?? ""}
+            syncRev={syncRev}
+            onInput={handleLineInput}
+            onKeyDown={handleLineKeyDown}
+            onPaste={handleLinePaste}
+          />
+        : html !== undefined
+          ? <span className="diff-text" dangerouslySetInnerHTML={{ __html: html }} />
+          : <span className="diff-text">{line.content || " "}</span>}
     </>;
   };
 
@@ -317,9 +633,25 @@ export default function DiffView({ files, loading, highlightEnabled = true, onFi
     </button>
   );
 
+  /** 原地编辑未修改时，把本地 diff 的 hunk 转成可 apply 的单块补丁；下标与当前显示一致。 */
+  const hunkPatchText = (hunkIndex: number): string | undefined => {
+    if (!editActive || !manifestFile) return undefined;
+    const hunk = parsed.hunks[hunkIndex];
+    if (!hunk) return undefined;
+    const end = parsed.hunks[hunkIndex + 1]?.row ?? parsed.lines.length;
+    const oldPath = manifestFile.oldPath ?? manifestFile.path;
+    const headers = [`diff --git a/${oldPath} b/${manifestFile.path}`];
+    if (manifestFile.status === "new" || manifestFile.status === "added") headers.push("--- /dev/null", `+++ b/${manifestFile.path}`);
+    else if (manifestFile.status === "deleted") headers.push(`--- a/${oldPath}`, "+++ /dev/null");
+    else headers.push(`--- a/${oldPath}`, `+++ b/${manifestFile.path}`);
+    return `${[...headers, ...parsed.lines.slice(hunk.row, end).map((line) => line.text)].join("\n")}\n`;
+  };
+
   const renderHunkBar = (line: PatchLine) => {
     const hunkIdx = line.hunkIndex;
-    if (!hunkActions || !file || hunkIdx === null) return line.text;
+    // 有未保存修改时本地 hunk 与后端 patch 不一致，先隐藏暂存 / 丢弃块，保存后再操作。
+    if (!hunkActions || !file || hunkIdx === null || dirty) return line.text;
+    const patchText = hunkPatchText(hunkIdx);
     return (
       <div className="diff-hunk-bar">
         <span className="diff-hunk-header-text">{line.text}</span>
@@ -328,7 +660,7 @@ export default function DiffView({ files, loading, highlightEnabled = true, onFi
             type="button"
             className="hunk-action-btn"
             disabled={hunkActions.busy}
-            onClick={(e) => { e.stopPropagation(); hunkActions.onStageHunk(file, hunkIdx); }}
+            onClick={(e) => { e.stopPropagation(); hunkActions.onStageHunk(file, hunkIdx, patchText); }}
           >
             {hunkActions.staged ? "取消暂存块" : "暂存块"}
           </button>
@@ -337,7 +669,7 @@ export default function DiffView({ files, loading, highlightEnabled = true, onFi
               type="button"
               className="hunk-action-btn danger"
               disabled={hunkActions.busy}
-              onClick={(e) => { e.stopPropagation(); hunkActions.onDiscardHunk?.(file, hunkIdx); }}
+              onClick={(e) => { e.stopPropagation(); hunkActions.onDiscardHunk?.(file, hunkIdx, patchText); }}
             >
               丢弃块…
             </button>
@@ -364,11 +696,24 @@ export default function DiffView({ files, loading, highlightEnabled = true, onFi
     const lineNo = side === "old" ? line.oldLine : line.newLine;
     const sign = side === "old" ? (line.kind === "del" ? "-" : line.kind === "ctx" ? " " : "") : (line.kind === "add" ? "+" : line.kind === "ctx" ? " " : "");
     const html = highlight.get(line.sourceIndex);
+    // 并排视图只有右侧（新侧）可编辑，左侧基线始终只读。
+    const editableLine = !!editing && !!draft && side === "new" && (line.kind === "add" || line.kind === "ctx") && line.newIndex != null;
     return (
       <div className={`diff-cell${lineClass}${effectiveWrap ? " wrapped" : ""}`} onContextMenu={(e) => openLineMenu(e, line, side)}>
         <span className="diff-no">{lineNo ?? ""}</span>
         <span className="diff-sign">{sign}</span>
-        {html !== undefined ? <span className="diff-text" dangerouslySetInnerHTML={{ __html: html }} /> : <span className="diff-text">{line.content || " "}</span>}
+        {editableLine
+          ? <EditableText
+              lineIndex={line.newIndex as number}
+              text={draft.lines[line.newIndex as number] ?? ""}
+              syncRev={syncRev}
+              onInput={handleLineInput}
+              onKeyDown={handleLineKeyDown}
+              onPaste={handleLinePaste}
+            />
+          : html !== undefined
+            ? <span className="diff-text" dangerouslySetInnerHTML={{ __html: html }} />
+            : <span className="diff-text">{line.content || " "}</span>}
       </div>
     );
   };
@@ -395,7 +740,7 @@ export default function DiffView({ files, loading, highlightEnabled = true, onFi
   const hasHunks = hunkRows.length > 0;
 
   return (
-    <div className="diff-view" ref={rootRef}>
+    <div className="diff-view" ref={rootRef} onKeyDown={editing ? handleEditorKeyDown : undefined}>
       <div className="diff-body">
         {showFileList && (
           <div className="diff-file-column">
@@ -464,23 +809,34 @@ export default function DiffView({ files, loading, highlightEnabled = true, onFi
             <button className={`icon-button${collapse ? " active" : ""}`} aria-pressed={collapse} title="Collapse Unchanged Fragments（折叠未修改片段）" aria-label="折叠未修改片段" onClick={toggleCollapse}><Icon name="collapse" size={14} /></button>
             <button className={`icon-button${wrap ? " active" : ""}`} aria-pressed={wrap} disabled={contentLines.length > MAX_HIGHLIGHT_LINES} title={contentLines.length > MAX_HIGHLIGHT_LINES ? "超大 patch 不支持自动换行" : "Wrap Lines（自动换行）"} aria-label="自动换行" onClick={() => changeWrap(!wrap)}><Icon name="wrap" size={14} /></button>
             {loadFile && <button className={`icon-button${fullContext ? " active" : ""}`} aria-pressed={fullContext} title="Show Full Content（显示完整内容）" aria-label="显示完整内容" onClick={toggleFullContext}><Icon name="full-context" size={14} /></button>}
-            {onEdit && <button className="icon-button" title="编辑文件（直接修改工作区）" aria-label="编辑文件" onClick={onEdit}><Icon name="edit" size={14} /></button>}
-            <button className="icon-button" title="复制当前 patch" aria-label="复制当前 patch" onClick={() => { if (file) void navigator.clipboard?.writeText(file.patch); }}><Icon name="copy" size={14} /></button>
+            {editing && <>
+              <span className="diff-toolbar-separator" aria-hidden="true" />
+              {dirty && <span className="diff-dirty-hint" title="修改尚未保存到工作区">未保存</span>}
+              <button className="icon-button" disabled={!canUndo} title="撤销 (Ctrl+Z)" aria-label="撤销" onClick={undo}><Icon name="undo" size={14} /></button>
+              <button className="icon-button" disabled={!canRedo} title="重做 (Ctrl+Y)" aria-label="重做" onClick={redo}><Icon name="redo" size={14} /></button>
+              <button className="primary diff-save-button" disabled={!dirty || !!editing.saving} title="保存到工作区 (Ctrl+S)" onClick={saveEditable}>
+                {editing.saving ? <span className="spinner" /> : <Icon name="check" size={14} />}保存
+              </button>
+              <button className="icon-button" disabled={!dirty || !!editing.saving} title="放弃修改，恢复读取到的内容" aria-label="放弃修改" onClick={() => void revertEditable()}><Icon name="restore" size={14} /></button>
+            </>}
+            <button className="icon-button" title="复制当前 patch" aria-label="复制当前 patch" onClick={() => { const text = editActive ? parsed.lines.map((line) => line.text).join("\n") : file?.patch; if (text) void navigator.clipboard?.writeText(text); }}><Icon name="copy" size={14} /></button>
           </div>
+          {notice && <InlineError message={notice} />}
+          {editing?.error && <InlineError message={editing.error} />}
           {file?.truncated && <div className="truncated-hint" role="status">文件或 patch 超过安全限制，未完整显示；请使用外部工具查看。</div>}
           <div className="diff-patch-wrap">
-            <div className={`diff-patch${effectiveWrap ? " wrap" : ""}`} onScroll={(e) => {
+            <div className={`diff-patch${effectiveWrap ? " wrap" : ""}`} tabIndex={0} aria-label={editing ? "差异编辑区" : "差异内容"} onScroll={(e) => {
               const pending = hunkNavRef.current;
               hunkNavRef.current = null;
               setScrollTop(e.currentTarget.scrollTop);
               setActiveHunk(pending && Math.abs(e.currentTarget.scrollTop - pending.scrollTop) <= 1 ? pending.index : computeActiveHunk());
             }} ref={patchRef}>
               {patchLoading ? <div className="empty-state"><span className="spinner" />正在读取单文件 diff…</div> : patchError ? <div className="empty-state" role="alert">{patchError}</div> : file?.isBinary ? <div className="empty-state"><Icon name="file" size={28} /><span>二进制文件，无法显示文本 diff</span></div> : (
-                <div ref={linesRef} className={`diff-lines${diffMode === "split" ? " split" : ""}${effectiveWrap ? " wrapped" : ""}`} style={effectiveWrap ? undefined : { height: displayRows.length * LINE_H }}>
+                <div ref={linesRef} className={`diff-lines${diffMode === "split" ? " split" : ""}${effectiveWrap ? " wrapped" : ""}${editing ? " editable" : ""}`} style={effectiveWrap ? undefined : { height: displayRows.length * LINE_H }}>
                   {(effectiveWrap ? displayRows : displayRows.slice(start, end)).map((row, i) => renderRow(row, effectiveWrap ? i : start + i))}
                 </div>
               )}
-              {!patchLoading && !patchError && !file?.isBinary && visibleLines.length === 0 && !file?.truncated && <div className="panel-hint">无文本差异（可能仅权限/路径变化）</div>}
+              {!patchLoading && !patchError && !file?.isBinary && editableVisibleLines.length === 0 && !file?.truncated && <div className="panel-hint">无文本差异（可能仅权限/路径变化）</div>}
               {wrap && !effectiveWrap && <div className="panel-hint">巨型 patch 使用虚拟滚动，已暂停换行。</div>}
             </div>
             {overviewMarkers.length > 0 && <div className="diff-overview" aria-hidden="true">
@@ -507,4 +863,77 @@ export default function DiffView({ files, loading, highlightEnabled = true, onFi
       ]} />}
     </div>
   );
+}
+
+interface EditableTextProps {
+  lineIndex: number;
+  text: string;
+  syncRev: number;
+  onInput: (lineIndex: number, text: string) => void;
+  onKeyDown: (event: ReactKeyboardEvent<HTMLSpanElement>, lineIndex: number) => void;
+  onPaste: (event: ReactClipboardEvent<HTMLSpanElement>, lineIndex: number) => void;
+}
+
+/** contenteditable 行：非受控渲染，只有撤销 / 还原 / 结构变化时才把草稿写回 DOM。 */
+function EditableText({ lineIndex, text, syncRev, onInput, onKeyDown, onPaste }: EditableTextProps) {
+  const elementRef = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const element = elementRef.current;
+    if (element && element.textContent !== text) element.textContent = text;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [syncRev]);
+  return (
+    <span
+      ref={elementRef}
+      className="diff-text diff-text-editable"
+      contentEditable
+      suppressContentEditableWarning
+      spellCheck={false}
+      role="textbox"
+      aria-label={`第 ${lineIndex + 1} 行`}
+      data-edit-line={lineIndex}
+      onInput={(event) => onInput(lineIndex, event.currentTarget.textContent ?? "")}
+      onKeyDown={(event) => onKeyDown(event, lineIndex)}
+      onPaste={(event) => onPaste(event, lineIndex)}
+    />
+  );
+}
+
+/** 当前光标在 contenteditable 行内的字符偏移（跨 text 节点累加）。 */
+function caretOffset(element: HTMLElement): number {
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0) return 0;
+  const current = selection.getRangeAt(0);
+  // 选区不在当前行内时（例如刚点过工具栏），按行尾处理，避免 setEnd 越界。
+  if (!element.contains(current.endContainer)) return element.textContent?.length ?? 0;
+  const range = document.createRange();
+  range.selectNodeContents(element);
+  range.setEnd(current.endContainer, current.endOffset);
+  return range.toString().length;
+}
+
+function placeCaret(element: HTMLElement, offset: number): void {
+  element.focus();
+  const selection = window.getSelection();
+  if (!selection) return;
+  const range = document.createRange();
+  let remaining = Math.max(0, offset);
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  while (node) {
+    const length = node.textContent?.length ?? 0;
+    if (remaining <= length) {
+      range.setStart(node, remaining);
+      range.collapse(true);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return;
+    }
+    remaining -= length;
+    node = walker.nextNode();
+  }
+  range.selectNodeContents(element);
+  range.collapse(false);
+  selection.removeAllRanges();
+  selection.addRange(range);
 }

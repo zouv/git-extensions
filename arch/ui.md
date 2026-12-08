@@ -14,7 +14,7 @@
 | 仓库页签 / 分组 / Pin / 页签显示模式 / 启动恢复 / 目录失效 | [`ui-shell.md`](./ui-shell.md) | `RepositoryTabs.tsx`、`RepositoryGroupNav.tsx`、`repoGroups.ts`、`openRepos.ts`、`tabOrder.ts`、`tabGroupFocus.ts`、`repositoryNavigation.css` |
 | 组管理器 / 持久仓库记录 / 查找定位 / 设置目录 | [`ui-shell.md`](./ui-shell.md) | `RepoGroupsDialog.tsx`、`RepositoryDirectoryDialog.tsx`、`RepositoryRecordList.tsx`、`RepositorySearchDialog.tsx`、`repositoryRecords.ts`、`repositorySession.ts` |
 | 仓库工作区骨架 / 提交图 / 提交详情 / 底部 Diff | [`ui-workspace.md`](./ui-workspace.md) | `RepoWorkspace.tsx`、`RevisionGrid.tsx`、`CommitFilesPanel.tsx`、`DiffView.tsx`、`CommitInfo.tsx` |
-| 暂存 / 提交 / 变更列表 / 工作区 diff / 轮询 | [`ui-workspace.md`](./ui-workspace.md) | `ChangesPanel.tsx`、`CommitFilesPanel.tsx`、`DiffView.tsx`、`FileListViewControl.tsx`、`ui/FileTree.tsx`、`RepoWorkspace.tsx` 的 `refreshAux` / `pollOnce`、`viewState.ts`、`diffPrefs.ts`、`changesViewMode.ts` |
+| 暂存 / 提交 / 变更列表 / 工作区 diff / 轮询 | [`ui-workspace.md`](./ui-workspace.md) | `ChangesPanel.tsx`、`CommitFilesPanel.tsx`、`DiffView.tsx`、`FileListViewControl.tsx`、`ui/FileTree.tsx`、`RepoWorkspace.tsx` 的 `refreshAux` / `pollOnce`、`viewState.ts`、`diffEdit.ts`、`diffPrefs.ts`、`changesViewMode.ts` |
 | 左侧导航 / 分支目录 / 分支删除 | [`ui-workspace.md`](./ui-workspace.md) | `LeftPanel.tsx`、`leftPanelState.ts`、`branchDelete.ts`、`branchDeleteDialog.tsx` |
 | 工具栏 / 提交导航 / View 显示选项 | [`ui-workspace.md`](./ui-workspace.md) | `Toolbar.tsx`、`RepoWorkspace.tsx` 的导航函数、`RevisionGrid.tsx`、`settings.ts::GridDisplayOptions` |
 | 对比 / 冲突中心 / 交互式 Rebase / 任务视图 | [`ui-workspace.md`](./ui-workspace.md) | `CompareView.tsx`、`ConflictCenter.tsx`、`RebasePlanner.tsx`、`RepoWorkspace.tsx` 的 `task` / 草稿 |

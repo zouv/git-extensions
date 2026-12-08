@@ -1302,7 +1302,7 @@ dependencies = [
 
 [[package]]
 name = "git-extensions"
-version = "0.19.0"
+version = "0.19.1"
 dependencies = [
  "base64 0.22.1",
  "git2",
