@@ -22,6 +22,9 @@ test("提交详情只折叠正文，主题与元数据常驻", () => {
   assert.match(commitInfo, /className="commit-summary static"/);
   assert.match(styles, /\.commit-summary \{/);
   assert.match(styles, /\.commit-message-body \{/);
+  // 展开后的正文完整铺开，不再限制高度或出现内层滚动条。
+  const messageBodyRule = styles.match(/\.commit-message-body \{[^}]*\}/)?.[0] ?? "";
+  assert.doesNotMatch(messageBodyRule, /max-height|overflow:\s*auto/);
   assert.doesNotMatch(commitInfo, /className="commit-message"/);
 });
 
