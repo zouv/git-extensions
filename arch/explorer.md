@@ -40,7 +40,7 @@
 | 改轻量窗口标题栏 | `window_host.rs::create_explorer_window` 的 `decorations(false)`、`ExplorerWindow.tsx::Frame`、`PortableTitleBar.tsx`、`styles.css`、`system.rs::get_explorer_action_icon` | 所有轻量窗口去掉原生标题栏，统一用 `PortableTitleBar`；图标通过 IPC 复用 `explorer.rs::action_icon_data` 从内嵌菜单 ICO 取出的 16×16 PNG（data URL），与右键菜单完全一致；标题栏整体和图标 / 文字是拖动区，控制按钮设 `data-tauri-drag-region="false"`；图标与文字均 16px 高、垂直居中；拖动区依赖 `core:window:allow-start-dragging`；关闭按钮走 `closeCurrentWindow()` 守卫 |
 | 改轻量动作 | `ExplorerWindow.tsx` 动作 switch、对应 `src/explorer/*`、`styles.css::body.portable-window .portable-content > .modal-backdrop` | 复用现有 Dialog；只有作为 `.portable-content` 直接子级的 Dialog 会被铺满内容区并隐藏界面内标题栏（含「X」按钮），标题 / 状态 / 关闭由顶部 `PortableTitleBar` 呈现；ConfirmProvider 的确认框不在此列，保持默认居中浮层。轻量入口不得写 openRepos / settings / windowState；写操作仍走 api / lease；窗口尺寸由 `explorerWindowState.ts` 按动作存 localStorage，`main.tsx` 在 show 前恢复 |
 | 改 Rename | `cli.rs::rename_path`、`validate_rename_name`、`RenamePathDialog.tsx` | 仅同目录改名；`git mv` 只处理已跟踪内容；仓库根、路径分隔符、`.git`、Windows 保留名与已存在目标一律拒绝 |
-| 改 Add to ignore | `cli.rs::{ignore_file,ignore_file_at}`、`commands.rs::ignore_file_at`、`api.ts::ignoreFileAt`、`IgnorePathDialog.tsx` | 根目录 / 指定目录相对路径写入对应 `.gitignore`，目标目录必须已存在；规则按行去重；路径经 `validate_relative_path` + `resolve_worktree_path` 防逃逸与符号链接；默认规则根目录用完整相对路径、所属目录用末段名称；目录加 `/` 后缀 |
+| 改 Add to ignore | `cli.rs::{ignore_file,ignore_file_at}`、`commands.rs::ignore_file_at`、`repo.rs::resolve_ignore_target`、`api.ts::{ignoreFileAt,resolveIgnoreTarget}`、`IgnorePathDialog.tsx` | 根目录 / 指定目录相对路径写入对应 `.gitignore`，目标目录必须已存在；规则按行去重；路径经 `validate_relative_path` + `resolve_worktree_path` 防逃逸与符号链接；默认规则根目录用完整相对路径、所属目录用末段名称；目录加 `/` 后缀；选中嵌套仓库根时改按外层仓库作为普通目录解析（独立仓库根仍返回 `repository` 由界面提示） |
 | 改菜单设置 / 预览 | `explorerMenu.ts` 纯预览；`SettingsDialog.tsx` 系统集成分类；`App.tsx::saveSettingsDialog` | 三态 top / cascade / hidden；启用时保存即重注册，成功后才保存 / 关闭 |
 
 ## 3. 启动与窗口链路
@@ -67,7 +67,7 @@
 | `show_current_window` / `focus_main_window` / `open_repository_in_main` | 显示当前轻量窗口；确保并聚焦主窗口；把仓库路径排入主窗口 Open 请求 |
 | `get_explorer_integration_info` / `set_explorer_context_menu_enabled` | `{ supported }` / `{ enabled, items, alwaysShowAllCommands }`；items 为强类型 action + placement（top / cascade / others / hidden），重复 action 拒绝、缺项按 hidden；任一上下文（目录 / 文件）整棵级联树超过 16 项返回错误 |
 | `get_explorer_action_icon` | `{ action } -> data:image/png;base64,... \| null`；从 `ICON_FILES` 内嵌菜单 ICO 的第一帧取 16×16 PNG，供轻量窗口标题栏复用；失败时返回 `null` |
-| `resolve_explorer_target` | `{ repo, scope: repository \| directory \| file, relativePath }`；文件从父目录 open，拒绝仓库外与 `.git` 内部路径 |
+| `resolve_explorer_target` / `resolve_ignore_target` | `{ repo, scope: repository \| directory \| file, relativePath }`；文件从父目录 open，拒绝仓库外与 `.git` 内部路径；ignore 版本在选中路径恰为仓库根时尝试外层仓库并返回 `directory` |
 | `scoped_history` | 从 `HEAD` 取历史；目录按 pathspec 过滤，文件启用 `--follow`；最多 5000 条 |
 | `list_head_files` / `get_file_content` | `list_head_files` 递归列出 HEAD tree 的 blob（不含暂存区未提交新文件）；`get_file_content` 读取指定 revision（默认 HEAD）内容，2 MiB 截断、binary 标记 |
 | `rename_path` | `{ path, relative, newName } -> 新相对路径`；只允许同目录改名，`git mv` 失败时保留原错误；未跟踪内容拒绝 |

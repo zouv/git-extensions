@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
@@ -163,28 +163,38 @@ pub struct ExplorerTarget {
     pub relative_path: Option<String>,
 }
 
-/// Explorer 传入的可能是仓库子目录或普通文件。先找到实际工作区，再保留
-/// 用户选中的范围，避免前端只拿到仓库根后丢失“当前目录/当前文件”语义。
-pub fn resolve_explorer_target(path: String) -> GitResult<ExplorerTarget> {
+fn canonical_explorer_selection(path: &str) -> GitResult<(PathBuf, std::fs::Metadata)> {
     if path.trim().is_empty() || path.contains('\0') {
         return Err(GitError::InvalidInput("Explorer path is empty".into()));
     }
-    let selected = Path::new(&path).canonicalize().map_err(|error| {
+    let selected = Path::new(path).canonicalize().map_err(|error| {
         GitError::InvalidInput(format!("cannot resolve Explorer path {path}: {error}"))
     })?;
     let metadata = std::fs::metadata(&selected)?;
-    let discovery_root = if metadata.is_dir() {
-        selected.as_path()
-    } else if metadata.is_file() {
-        selected
-            .parent()
-            .ok_or_else(|| GitError::InvalidInput("Explorer file has no parent".into()))?
-    } else {
+    if !metadata.is_dir() && !metadata.is_file() {
         return Err(GitError::InvalidInput(
             "Explorer path is not a regular file or directory".into(),
         ));
-    };
-    let repo = open(&discovery_root.to_string_lossy())?;
+    }
+    Ok((selected, metadata))
+}
+
+fn explorer_discovery_root(selected: &Path, metadata: &std::fs::Metadata) -> GitResult<PathBuf> {
+    if metadata.is_dir() {
+        Ok(selected.to_path_buf())
+    } else {
+        selected
+            .parent()
+            .map(Path::to_path_buf)
+            .ok_or_else(|| GitError::InvalidInput("Explorer file has no parent".into()))
+    }
+}
+
+fn resolve_target_in(
+    selected: &Path,
+    metadata: &std::fs::Metadata,
+    repo: &git2::Repository,
+) -> GitResult<ExplorerTarget> {
     let root = repo
         .workdir()
         .ok_or_else(|| GitError::InvalidInput("bare repository has no worktree".into()))?
@@ -195,7 +205,7 @@ pub fn resolve_explorer_target(path: String) -> GitResult<ExplorerTarget> {
             "Explorer path is outside the repository worktree".into(),
         ));
     }
-    let info = repo_info(&repo)?;
+    let info = repo_info(repo)?;
     let relative = selected
         .strip_prefix(&root)
         .ok()
@@ -219,6 +229,42 @@ pub fn resolve_explorer_target(path: String) -> GitResult<ExplorerTarget> {
         scope: scope.into(),
         relative_path,
     })
+}
+
+/// Explorer 传入的可能是仓库子目录或普通文件。先找到实际工作区，再保留
+/// 用户选中的范围，避免前端只拿到仓库根后丢失“当前目录/当前文件”语义。
+pub fn resolve_explorer_target(path: String) -> GitResult<ExplorerTarget> {
+    let (selected, metadata) = canonical_explorer_selection(&path)?;
+    let discovery_root = explorer_discovery_root(&selected, &metadata)?;
+    let repo = open(&discovery_root.to_string_lossy())?;
+    resolve_target_in(&selected, &metadata, &repo)
+}
+
+/// Add to ignore 专用解析：选中目录本身是仓库根时，在自己的仓库里忽略自己
+/// 没有意义；如果它位于外层仓库中（嵌套仓库 / 子模块目录），改用外层仓库，
+/// 把这个目录作为外层仓库的相对目录返回，规则会写入外层 `.gitignore`。
+pub fn resolve_ignore_target(path: String) -> GitResult<ExplorerTarget> {
+    let (selected, metadata) = canonical_explorer_selection(&path)?;
+    let discovery_root = explorer_discovery_root(&selected, &metadata)?;
+    let repo = open(&discovery_root.to_string_lossy())?;
+    if repo.workdir().is_some() {
+        let target = resolve_target_in(&selected, &metadata, &repo)?;
+        if target.scope != "repository" {
+            return Ok(target);
+        }
+    }
+    if metadata.is_dir() {
+        if let Some(parent) = selected.parent() {
+            if let Ok(outer) = open(&parent.to_string_lossy()) {
+                if let Ok(outer_target) = resolve_target_in(&selected, &metadata, &outer) {
+                    if outer_target.scope == "directory" {
+                        return Ok(outer_target);
+                    }
+                }
+            }
+        }
+    }
+    resolve_target_in(&selected, &metadata, &repo)
 }
 
 pub fn get_branches(path: String) -> GitResult<Vec<BranchInfo>> {

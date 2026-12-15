@@ -151,10 +151,11 @@ export default function ExplorerWindow({ launch }: { launch: LaunchRequest }) {
     if (!launch.path) { setError("启动动作缺少路径"); return; }
     let alive = true;
     setError("");
-    api.resolveExplorerTarget(launch.path).then((next) => { if (alive) setTarget(next); })
+    const resolve = launch.action === "ignore" ? api.resolveIgnoreTarget : api.resolveExplorerTarget;
+    resolve(launch.path).then((next) => { if (alive) setTarget(next); })
       .catch((reason) => { if (alive) setError(String(reason)); });
     return () => { alive = false; };
-  }, [launch.path, needsRepo]);
+  }, [launch.path, launch.action, needsRepo]);
 
   const notify = useCallback((kind: "success" | "error" | "info" | string, text: string) => {
     setMessage(`${kind === "error" ? "失败：" : ""}${text}`);
@@ -315,7 +316,7 @@ export default function ExplorerWindow({ launch }: { launch: LaunchRequest }) {
           onDirtyChange={setDirty}
           setMessage={(text) => notify("info", text)}
         />
-        : <div className="empty-state" role="alert"><strong>请选择文件或目录</strong><span>请在资源管理器中右键具体的文件或子目录。</span></div>;
+        : <div className="empty-state" role="alert"><strong>无法忽略仓库根目录本身</strong><span>.gitignore 只能忽略仓库内的文件或子目录。</span></div>;
       break;
     default:
       content = <div className="empty-state">不支持的动作</div>;

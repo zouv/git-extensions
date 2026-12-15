@@ -508,6 +508,11 @@ pub async fn resolve_explorer_target(path: String) -> GitResult<super::repo::Exp
 }
 
 #[tauri::command]
+pub async fn resolve_ignore_target(path: String) -> GitResult<super::repo::ExplorerTarget> {
+    super::operations::run_read(move || super::repo::resolve_ignore_target(path)).await
+}
+
+#[tauri::command]
 pub async fn scoped_history(
     path: String,
     file: Option<String>,

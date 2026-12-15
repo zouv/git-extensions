@@ -415,6 +415,50 @@ fn explorer_targets_keep_file_scope_and_scoped_history_filters_paths() {
 }
 
 #[test]
+fn ignore_target_uses_enclosing_repository_for_nested_repo_root() {
+    let workspace = Workspace::new();
+    let outer = workspace.repo("outer");
+    outer.commit("root.txt", "outer\n");
+    let nested = outer.root.join("nested");
+    fs::create_dir(&nested).unwrap();
+    git2::Repository::init(&nested).unwrap();
+
+    // 普通动作仍把嵌套仓库根识别为它自己的仓库。
+    let plain = git::repo::resolve_explorer_target(nested.to_string_lossy().into_owned()).unwrap();
+    assert_eq!(plain.scope, "repository");
+    assert_eq!(
+        Path::new(&plain.repo.path).canonicalize().unwrap(),
+        nested.canonicalize().unwrap()
+    );
+
+    // Add to ignore 选中嵌套仓库根时，应作为外层仓库的目录处理。
+    let ignore =
+        git::repo::resolve_ignore_target(nested.to_string_lossy().into_owned()).unwrap();
+    assert_eq!(ignore.scope, "directory");
+    assert_eq!(ignore.relative_path.as_deref(), Some("nested"));
+    assert_eq!(
+        Path::new(&ignore.repo.path).canonicalize().unwrap(),
+        outer.root.canonicalize().unwrap()
+    );
+    assert_eq!(ignore.repo.head_branch.as_deref(), Some("main"));
+
+    // 嵌套仓库内的文件仍解析到嵌套仓库，避免误写外层 .gitignore。
+    let file = nested.join("inner.txt");
+    fs::write(&file, "inner").unwrap();
+    let file_target = git::repo::resolve_ignore_target(file.to_string_lossy().into_owned()).unwrap();
+    assert_eq!(file_target.scope, "file");
+    assert_eq!(file_target.repo.name, "nested");
+    assert_eq!(file_target.relative_path.as_deref(), Some("inner.txt"));
+
+    // 没有外层仓库时仍返回仓库根，由界面提示无法忽略根目录本身。
+    let standalone = workspace.repo("standalone");
+    let root_target =
+        git::repo::resolve_ignore_target(standalone.path()).unwrap();
+    assert_eq!(root_target.scope, "repository");
+    assert_eq!(root_target.relative_path, None);
+}
+
+#[test]
 fn rename_path_moves_tracked_files_and_directories_only() {
     let workspace = Workspace::new();
     let repo = workspace.repo("rename");

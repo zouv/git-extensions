@@ -103,6 +103,7 @@ pub fn run(launch_request: Option<launch::LaunchRequest>) {
             git::commands::pull_with_progress,
             git::commands::pull_with_output,
             git::commands::resolve_explorer_target,
+            git::commands::resolve_ignore_target,
             git::commands::scoped_history,
             git::commands::push,
             git::commands::push_with_progress,

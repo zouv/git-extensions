@@ -280,6 +280,7 @@ export const api = {
   focusMainWindow: () => invoke<void>("focus_main_window", {}),
   openRepositoryInMain: (path: string) => invoke<void>("open_repository_in_main", { path }),
   resolveExplorerTarget: (path: string) => invoke<ExplorerTarget>("resolve_explorer_target", { path }),
+  resolveIgnoreTarget: (path: string) => invoke<ExplorerTarget>("resolve_ignore_target", { path }),
   scopedHistory: (path: string, file: string | null, follow: boolean, maxCount = 500) =>
     invoke<ScopedHistoryEntry[]>("scoped_history", { path, file, follow, maxCount }),
   getExplorerIntegrationInfo: () => invoke<ExplorerIntegrationInfo>("get_explorer_integration_info", {}),
