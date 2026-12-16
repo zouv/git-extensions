@@ -64,6 +64,7 @@ export default function ChangesPanel(props: Props) {
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [amend, setAmend] = useState(false);
+  const [pushAfterCommit, setPushAfterCommit] = useState(false);
   const [localBusy, setBusy] = useState(false);
   const repoBusy = useRepoBusy(props.repoPath);
   const busy = localBusy || repoBusy;
@@ -400,15 +401,51 @@ export default function ChangesPanel(props: Props) {
     if (!amend && scopedStaged.length === 0) { setCommitProgress(null); const message = scopePath ? `目录 ${scopePath} 下没有已暂存的变更` : "没有已暂存的变更"; setCommitError(message); return props.setMessage(message); }
     if (!title.trim()) { setCommitProgress(null); const message = "提交标题不能为空"; setCommitError(message); return props.setMessage(message); }
     const message = title.trim() + (body.trim() ? `\n\n${body.trim()}` : "");
-    void run(async () => {
-      const result = await api.commit(repoPath, message, amend, scopePath);
-      setTitle(""); setBody(""); setAmend(false);
-      return result;
-    }, amend ? "修正提交 (Amend) 完成" : "提交完成", true, {
-      running: amend ? "正在修正提交…" : "正在提交…",
-      done: amend ? "修正提交完成" : "提交完成",
-      failed: amend ? "修正提交失败" : "提交失败",
-    });
+    if (!pushAfterCommit) {
+      void run(async () => {
+        const result = await api.commit(repoPath, message, amend, scopePath);
+        setTitle(""); setBody(""); setAmend(false);
+        return result;
+      }, amend ? "修正提交 (Amend) 完成" : "提交完成", true, {
+        running: amend ? "正在修正提交…" : "正在提交…",
+        done: amend ? "修正提交完成" : "提交完成",
+        failed: amend ? "修正提交失败" : "提交失败",
+      });
+      return;
+    }
+    void (async () => {
+      setBusy(true); setCommitError("");
+      setCommitProgress({ phase: "running", label: amend ? "正在修正提交…" : "正在提交…" });
+      let committed = false;
+      try {
+        await api.commit(repoPath, message, amend, scopePath);
+        committed = true;
+        setTitle(""); setBody(""); setAmend(false);
+        setCommitProgress({ phase: "running", label: "正在推送…" });
+        const info = await api.getPushInfo(repoPath);
+        if (!info.hasUpstream) {
+          const reason = "提交已完成，但当前分支没有 upstream；请使用 Push 对话框选择远程与目标分支后再推送。";
+          setCommitError(reason);
+          props.setMessage(reason);
+          setCommitProgress({ phase: "error", label: "提交完成，未推送（无 upstream）" });
+          props.onRefresh(true);
+          return;
+        }
+        const output = await api.push(repoPath, undefined, undefined, info);
+        props.setMessage("提交并推送完成");
+        setCommitProgress({ phase: "done", label: "提交并推送完成", output: output.trim() || undefined });
+        props.onRefresh(true);
+      } catch (reason) {
+        const text = String(reason);
+        const failure = committed ? `提交已完成，但推送失败：${text}` : text;
+        setCommitError(failure);
+        props.setMessage(failure);
+        setCommitProgress({ phase: "error", label: committed ? "提交完成，推送失败" : amend ? "修正提交失败" : "提交失败" });
+        if (committed) props.onRefresh(true);
+      } finally {
+        setBusy(false);
+      }
+    })();
   };
 
   const listKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>, side: Side, visible: StatusEntry[]) => {
@@ -572,7 +609,7 @@ export default function ChangesPanel(props: Props) {
     <div className="changes-panel">
       <div className="changes-left" style={{ width: props.width }}>
         {props.error && <InlineError message={props.error} />}
-        <div className="changes-filter"><Icon name="search" size={14} /><input aria-label="过滤变更文件" placeholder="过滤文件…" value={filter} onChange={(e) => setFilter(e.target.value)} />{filter && <button type="button" className="filter-clear" aria-label="清除文件过滤" title="清除文件过滤" onClick={() => setFilter("")}><Icon name="close" size={12} /></button>}<FileListViewControl /></div>
+        <div className="changes-filter"><Icon name="search" size={14} /><input aria-label="过滤变更文件" placeholder="过滤文件…" value={filter} onChange={(e) => setFilter(e.target.value)} />{filter && <button type="button" className="filter-clear" aria-label="清除文件过滤" title="清除文件过滤" onClick={() => setFilter("")}><Icon name="close" size={12} /></button>}<button type="button" className="icon-button changes-refresh-button" disabled={busy} aria-label="刷新工作区变更" title="刷新工作区变更" onClick={() => { setCommitError(""); props.onRefresh(); }}><Icon name="refresh" size={14} /></button><FileListViewControl /></div>
         {props.conflictCount > 0 && <button className="conflict-banner" onClick={props.onOpenConflict}><Icon name="conflict" /><span>{props.conflictCount} 个冲突待解决</span><strong>进入解决 →</strong></button>}
         <div className="changes-lists" ref={listsRef}>
           <div className="changes-list-slot" style={{ flex: `0 0 ${listSplit * 100}%` }}>
@@ -596,11 +633,17 @@ export default function ChangesPanel(props: Props) {
             if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); doCommit(); }
           }} />
           <div className="commit-actions">
-            <label className="amend-checkbox" title="修正上一次提交（git commit --amend）">
-              <input type="checkbox" disabled={busy} checked={amend} onChange={(e) => void toggleAmend(e.target.checked)} />
-              <span>修正上次提交 (Amend)</span>
-            </label>
-            <button className="primary commit-button" disabled={busy || (!amend && scopedStaged.length === 0)} onClick={doCommit}>{busy ? <span className="spinner" /> : <Icon name="check" />}{amend ? `修正提交 (${scopedStaged.length})` : `提交 (${scopedStaged.length})`}</button>
+            <div className="commit-options">
+              <label className="amend-checkbox" title="修正上一次提交（git commit --amend）">
+                <input type="checkbox" disabled={busy} checked={amend} onChange={(e) => void toggleAmend(e.target.checked)} />
+                <span>修正上次提交 (Amend)</span>
+              </label>
+              <label className="amend-checkbox" title="提交成功后立即推送到当前分支的 upstream；没有 upstream 时不会自动选择远程">
+                <input type="checkbox" disabled={busy} checked={pushAfterCommit} onChange={(e) => setPushAfterCommit(e.target.checked)} />
+                <span>提交后直接推送 (Push)</span>
+              </label>
+            </div>
+            <button className="primary commit-button" disabled={busy || (!amend && scopedStaged.length === 0)} onClick={doCommit}>{busy ? <span className="spinner" /> : <Icon name="check" />}{amend ? (pushAfterCommit ? `修正提交并推送 (${scopedStaged.length})` : `修正提交 (${scopedStaged.length})`) : (pushAfterCommit ? `提交并推送 (${scopedStaged.length})` : `提交 (${scopedStaged.length})`)}</button>
           </div>
         </div>
       </div>

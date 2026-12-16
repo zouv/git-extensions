@@ -27,6 +27,17 @@ test("变更面板右键接入 ignore 弹窗（文件与目录树节点）并支
   assert.match(ignoreDialog, /onChanged\?\.\(\);/);
 });
 
+test("提交界面提供刷新按钮与提交后直接推送选项", () => {
+  assert.match(changesPanel, /className="icon-button changes-refresh-button"/);
+  assert.match(changesPanel, /title="刷新工作区变更"/);
+  assert.match(changesPanel, /props\.onRefresh\(\)/);
+  assert.match(styles, /\.changes-refresh-button \{/);
+  assert.match(changesPanel, /提交后直接推送 \(Push\)/);
+  assert.match(changesPanel, /api\.getPushInfo\(repoPath\)/);
+  assert.match(changesPanel, /api\.push\(repoPath, undefined, undefined, info\)/);
+  assert.match(changesPanel, /没有 upstream/);
+});
+
 test("变更面板右键批量操作遵循行多选", () => {
   // 右键行在多选内时作用于整个选择；右击未选中行先切换为单选。
   assert.match(changesPanel, /selected\[side\]\.has\(entry\.path\) \? selected\[side\] : new Set\(\[entry\.path\]\)/);

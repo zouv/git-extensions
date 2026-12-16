@@ -306,6 +306,8 @@ kbd { font: 11px Consolas, monospace; }
 /* 文件列表右上角统一的视图切换按钮：路径列表 / 文件名 + 目录 / 目录树。 */
 .file-view-button { width: 24px; height: 24px; flex: 0 0 24px; padding: 0; border-color: transparent; background: transparent; color: var(--muted); }
 .file-view-button:hover:not(:disabled) { background: var(--hover); color: var(--fg); }
+.changes-refresh-button { width: 24px; height: 24px; flex: 0 0 24px; padding: 0; border-color: transparent; background: transparent; color: var(--muted); }
+.changes-refresh-button:hover:not(:disabled) { background: var(--hover); color: var(--fg); }
 .file-path { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; font-family: Consolas, monospace; font-size: 12px; }
 .mode-path .file-path { flex: 1 1 auto; }
 .mode-file-dir .file-path { flex: 0 1 auto; }
@@ -417,6 +419,7 @@ kbd { font: 11px Consolas, monospace; }
 .commit-title-count > span { white-space: nowrap; }
 .commit-box input { padding-right: 8px; }
 .commit-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.commit-options { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
 .commit-actions .commit-button { align-self: center; }
 .commit-button { align-self: flex-end; min-width: 110px; }
 .conflict-banner { margin: 0 6px 6px; justify-content: flex-start; color: #ffc078; border-color: #64492c; background: #2e251b; }
