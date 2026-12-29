@@ -20,7 +20,7 @@ React (src/) ──invoke──> Rust 命令 (src-tauri/src/git/*) ──读─�
      └──log-batch 事件流── start_log 经有界后台读取分批推送
 ```
 
-架构约束：每个命令显式传仓库路径、重新打开，不缓存 Repository。所有 Git 读取 IPC（含日志流）经 `commands.rs` / `log.rs` 与 `operations.rs::run_read` 在 blocking pool 执行，共享四个异步读取令牌；写 IPC 经 `run_blocking`，实现层按 canonical common Git dir 互斥。仅保存调度状态，不缓存 Repository；写操作走 CLI 保留 hooks。
+架构约束：命令显式传路径并重新打开仓库，不缓存 Repository；Git IPC 走 blocking pool（读 `run_read` 四令牌、写 `run_blocking` 按 common Git dir 互斥）；写操作走 CLI。
 
 ---
 
@@ -69,7 +69,7 @@ React (src/) ──invoke──> Rust 命令 (src-tauri/src/git/*) ──读─�
 | `src-tauri/src/git/commands.rs` / `operations.rs` | 全部 Git 读写 IPC 适配；有界后台读取与 common Git dir 写互斥 | 改写操作执行调度 |
 | `src-tauri/src/git/reset.rs` | Reset 预览、状态指纹、CLI HEAD 备份、执行与 reflog / 备份恢复列表 | 改 Reset / 恢复保护 |
 | `src-tauri/src/git/rebase.rs` | 线性计划校验、真实 `rebase -i`、内部 sequence/message editor | 改交互式 Rebase |
-| `src-tauri/src/system.rs` / `system/explorer.rs` | 安全解析仓库内路径并调用 OS 打开 / 显示；按固定白名单编辑仓库配置文件；可选 HKCU 平铺分组资源管理器菜单与内嵌图标；同步后清理旧布局遗留键 | 改系统集成；菜单详见 `arch/explorer.md` |
+| `src-tauri/src/system.rs` / `system/explorer.rs` | 安全解析路径并调用 OS 打开 / 显示；按白名单编辑仓库配置文件；注册 HKCU Shell 扩展 DLL 菜单与内嵌图标、清理旧注册表菜单键 | 改系统集成；菜单详见 `arch/explorer.md` |
 | `src-tauri/src/launch.rs` | 固定 Explorer 动作与受控启动参数解析 | 改外部启动协议 |
 | `src-tauri/src/window_host.rs` | 单实例请求队列、主窗口聚焦、轻量动作窗口创建与最后窗口退出 | 改外部启动 / 多窗口路由 |
 | `src-tauri/src/git/history.rs` / `stats.rs` | git2 blame、CLI `--follow` 文件历史、目录 / 文件 changelog、提交搜索、`git grep` 与提交统计（作者 / 时间桶） | 改文件历史 / 搜索 / 统计 / 行数上限 |
@@ -108,12 +108,12 @@ React (src/) ──invoke──> Rust 命令 (src-tauri/src/git/*) ──读─�
 | 写互斥 / 后台执行 | `operations.rs` 的 `acquire_write`、`run_blocking`；`commands.rs` | 同仓库及 linked worktree 拒绝并发写；不同仓库可并行 |
 | 有界后台读取 | `operations.rs` 的 `run_read`、`ReadPermit`；`commands.rs` 读适配、`log.rs::start_log` | 四令牌 FIFO 异步等待；令牌由 blocking 工作持有 |
 | Reset / 恢复备份 | `reset.rs` 的 `get_reset_preview`、`reset`、`get_recovery_entries`、`create_backup` | 原 HEAD 与 branch / index / dirty 内容指纹；Hard clean 保护 |
-| Push 目标与预览 / 远程管理 | `cli.rs` 的 `get_push_info`、`get_unpushed_commits`、`push_ex`、`fetch_ex`、`pull_ex`、`remote_*`；`repo.rs::remote_list` | 不 fallback；支持 `--force-with-lease`、`--tags`、fetch `--prune`、pull 策略与 `--autostash`；unpushed 只读 git2 revwalk，不访问网络 |
+| Push 目标与预览 / 远程管理 | `cli.rs` 的 `get_push_info`、`get_unpushed_commits`、`push_ex`、`fetch_ex`、`pull_ex`、`remote_*`、`set_branch_upstream`；`repo.rs::remote_list` | 不 fallback；支持 `--force-with-lease`、`--tags`、fetch `--prune`、pull 策略与 `--autostash`；unpushed 只读 git2 revwalk，不访问网络 |
 | 分支扩展 / Merge / Worktree / Bisect | `cli.rs` 的 `checkout_remote_branch`、`rename_branch`、`delete_branches`、`delete_remote_branch`、`merge_branch`、`worktree_*`、`bisect_*`；`repo.rs::get_merged_branches`、`repo.rs::get_branch_delete_status` | 均经 `acquire_write` 与参数验证；`get_merged_branches` 自动排除当前 HEAD 与常见主干分支；删除预检按 `git branch -d` 的 upstream / HEAD 语义返回 `{name, exists, merged}` |
 | Hunk 暂存 / Fixup / 忽略 / 导出 / 命令日志 | `cli.rs` 的 `apply_diff_patch`、`commit_ex`、`commit_fixup`、`ignore_file`、`ignore_file_at`、`format_patch`、`archive_commit`、`get_command_log` | `apply_diff_patch` 通过 stdin 传给 `git apply`；`ignore_file_at` 可选根 / 所属目录；命令日志保留最近 200 条 CLI 记录 |
 | 重命名工作区文件 / 目录 | `cli.rs` 的 `rename_path`、`validate_rename_name` | 只允许同目录改名；`git mv` 仅处理已跟踪内容；拒绝路径分隔符、`.git`、Windows 保留名与已存在目标 |
 | blame / 文件历史 / 提交与代码搜索 | `history.rs` 的 `blame_file`、`file_log`、`search_commits`、`git_grep` | blame 上限 2 MiB / 20000 行；搜索经受控 CLI NUL 协议解析 |
-| 仓库配置文件 / 子模块同步 / Git 维护 | `cli.rs` 的 `submodule_sync`、`git_maintenance`；`system.rs` 的 `edit_repo_file` | 配置文件与维护动作均固定白名单；gc / 删除 index.lock 走写互斥，删除锁仍不排除外部 Git 进程竞态 |
+| 仓库配置文件 / 子模块同步 / Git 维护 | `cli.rs::submodule_sync`、`git_maintenance`；`system.rs::edit_repo_file` | 配置与维护动作为固定白名单；gc / 删 index.lock 走写互斥，不排除外部 Git 竞态 |
 
 ### 2.2 前端（`src/`）
 
@@ -163,7 +163,7 @@ React (src/) ──invoke──> Rust 命令 (src-tauri/src/git/*) ──读─�
 
 | 调用方 | 路由 / 入口 | 关键字段 / 约定 |
 |---|---|---|
-| 前端 → 后端 | `open_repo` / `get_branches` / `get_status` | `path` 为仓库内任意路径，后端 discover；RepoInfo 的 headOid / headBranch 在空仓库可为 null；detached 返回 HEAD 名称与实际 OID；`get_branches` 不返回符号引用（如 `origin/HEAD`）；状态项 `path` / `oldPath` 为重命名新 / 旧路径；`check_repo_paths` 只 stat 目录供页签失效标记 |
+| 前端 → 后端 | `open_repo` / `get_branches` / `get_status` | `path` 为仓库内任意路径，后端 discover；RepoInfo 的 headOid / headBranch 在空仓库可为 null；detached 返回 HEAD 名称与实际 OID；`get_branches` 不返回符号引用，本地分支带 `upstream`；状态项 `path` / `oldPath` 为重命名新 / 旧路径；`check_repo_paths` 只 stat 目录供页签失效标记 |
 | 前端 → 后端 | `start_log` / `cancel_log` | `requestId` 代际号；cancel 只取消匹配代际；`maxCount` 默认 100000；revspec 非空只从指定 ref 出发，为空时从 HEAD + refs 出发并排除 `refs/git-extensions/backups/`、`refs/original/` 与符号引用 |
 | 后端 → 前端 | `log-batch` 事件 | `requestId`、`revisions[]`、`done`、`error` |
 | 前端 → 后端 | `get_commit` / `get_commit_diff` | `oid` 为完整 40 位 |
@@ -178,14 +178,14 @@ React (src/) ──invoke──> Rust 命令 (src-tauri/src/git/*) ──读─�
 | 前端 → 后端 | `get_worktree_diff` | `staged`：true=HEAD vs index，false=index vs workdir |
 | 前端 → 后端 | `stage_files` / `unstage_files` / `preview_add_files` / `add_files` / `reset_changes` / `commit` / `commit_fixup` / `apply_diff_patch` / `ignore_file` | 走 CLI，stderr 原文返回；`preview_add_files` 执行 `git add --dry-run`；`add_files` 的 Filter 按 Git pathspec 语义；`reset_changes` 支持 deleteNew；`commit` 支持 `amend`；`apply_diff_patch` 支持 `cached` 与 `reverse`（Hunk 暂存/取消暂存/丢弃） |
 | 前端 → 后端 | `create_branch` / `checkout_branch` / `checkout_remote_branch` / `rename_branch` / `delete_branch` / `delete_branches` / `delete_remote_branch` / `get_merged_branches` / `get_branch_delete_status` / `merge_branch` | 远程检出自动创建跟踪分支；批量删除与远程删除需确认；`get_branch_delete_status` 按 `git branch -d` 语义（有可解析 upstream 时比较 upstream，否则回退 HEAD）返回 `{name, exists, merged}`；`merge_branch` 支持 `default` / `no-ff` / `ff-only` / `squash` |
-| 前端 → 后端 | `fetch` / `pull` / `push` / `remote_list` / `remote_add` / `remote_set_url` / `remote_rename` / `remote_remove` | `fetch` 支持 `remote` / `prune`；`pull` 支持 `mode`、`autostash`、`remote` / `branch`、`fetchOnly`、`prune`、`tagsMode`；`push` 支持 `forceWithLease`、`force`、`pushTags`、`recurseSubmodules` |
+| 前端 → 后端 | `fetch` / `pull` / `push` / `remote_list` / `remote_add` / `remote_set_url` / `remote_rename` / `remote_remove` / `set_branch_upstream` | `fetch` 支持 `remote` / `prune`；`pull` 支持 `mode`、`autostash`、`remote` / `branch`、`fetchOnly`、`prune`、`tagsMode`；`push` 支持 `forceWithLease`、`force`、`pushTags`、`recurseSubmodules`；`set_branch_upstream` 写 `branch.<name>.remote` / `merge`（要求本地分支与已配置远程） |
 | 前端 → 后端 | `list_patch_directory` / `apply_patch_file` / `apply_patch_directory` / `get_patch_apply_state` / `continue_patch` / `skip_patch` / `abort_patch` | 按内容自动选 `git apply` / `git am`；目录按文件名顺序；返回输出 / 退出码；am 冲突映射为 `applyPatch` |
 | 前端 → 后端 | `worktree_list` / `worktree_add` / `worktree_remove` / `worktree_lock` / `worktree_prune` | 管理 linked worktree，写操作均走 CLI 并受仓库写互斥保护 |
 | 前端 → 后端 | `search_commits` / `git_grep` / `format_patch` / `archive_commit` / `bisect_start` / `bisect_mark` / `bisect_reset` / `get_command_log` / `clear_command_log` | 搜索支持 message/author/path/allRefs；`git_grep` 支持 revision 与大小写；导出补丁/归档经 `dialog:allow-save` 选目标路径；命令日志含耗时 / 退出码 / 摘要 |
 | 前端 → 后端 | `submodule_sync` / `git_maintenance` / `edit_repo_file` | `git_maintenance` 仅接受 `gc` / `delete-index-lock`；`edit_repo_file` 仅接受 `.gitignore` / `.git/info/exclude` / `.gitattributes` / `.mailmap` / `.git/config`，文件不存在时先创建再交给系统默认编辑器 |
 | 前端 → 后端 | `stash_*` / `cherry_pick` / `revert` / `rebase` / `create_tag` / `delete_tag` / `submodule_update` | 写操作经后台 IPC 与仓库写互斥，仍走 CLI |
 | 前端 → 后端 | `get_push_info` / `push` | 信息含 branch、branchRef、headOid、hasUpstream、upstream、remotes；push 可传 remote / branch 和 expectedHead / expectedBranch。明确目标必须携带预览，未指定则须有 upstream 并保留 Git 配置 |
-| 前端 → 后端 | `get_unpushed_commits` | 只读；可选 remote / branch（显式目标）否则用当前分支 upstream；返回 commits（oid / shortId / subject / authorName / authorTime，最多 500 条 + truncated）与 baseRef；远程跟踪引用不存在时 baseRef=null，不访问网络 |
+| 前端 → 后端 | `get_unpushed_commits` | 只读；可选 remote / branch，否则用当前分支 upstream；返回 commits（oid / shortId / subject / authorName / authorTime，最多 500 条 + truncated）与 baseRef；远程引用不存在时 baseRef=null |
 | 前端 → 后端 | `get_reset_preview` / `reset` / `get_recovery_entries` | target + mode 返回 ResetPreview（branch / headOid / targetOid / fingerprint / 影响）；reset 必须传完整预览，返回 backupRef / previousHead / newHead / output；RecoveryEntry 含 oid / label / time / backupRef |
 | 前端 → 后端 | `stash_apply` / `stash_drop` | 合法 stash@{n} + expectedOid，索引移动或对象变化时拒绝过期选择 |
 | 前端 → 后端 | `get_contained_in` / `tag_list` / `submodule_list` / `worktree_list` / `get_ahead_behind` | 只读；contained-in 的分支 / 标签各限 100 条 |
@@ -227,6 +227,7 @@ React (src/) ──invoke──> Rust 命令 (src-tauri/src/git/*) ──读─�
 - **写锁不可重入**：一个用户操作的内部步骤共用 RAII lease（例如冲突保存后 stage），不能再调用会申请锁的公共写入口；新增写 IPC 必须接入后端调度与前端 `writeInvoke`。
 - **按 ref 过滤仍走同一条日志流**：`start_log` 的可选 `revspec` 只改变 revwalk 起点，保留同一套分批、图布局与双端取消逻辑。
 - **性能测量复用正式实现**：`run_log` 暴露给同步调用方，Tauri 命令仍在后台线程执行；`examples/bench.rs` 不复制日志算法，避免基准与产品行为漂移。
+- **路径列表走 stdin 或分批**：大量文件路径直接拼命令行会超 Windows 32K 上限（os error 206）；用 `run_git_pathspec_stdin` 或 `run_git_paths_chunked`；去重 / 状态查询用 `HashSet` 与单次 `statuses()` 快照。
 - **破坏性文件操作必须先限定路径**：仓库内路径统一拒绝绝对路径、`..` 与越出 workdir；删除未跟踪文件前复核真实 Git 状态，discard 用 literal pathspec 且保留 index 中已暂存内容。
 - **Rebase helper 使用 Git 元数据目录**：内部计划放在 `repo.path()` 下，兼容 linked worktree；不能把 `.git` 当目录拼在 workdir 后。
 - **日志流线程必须捕获 panic**：`start_log` 用 `catch_unwind` 包裹 `run_log`，发生 panic 时回传 `error` 批次；否则线程静默退出，前端永远收不到 `done` / `error`，界面卡在「加载中」。`app.emit` 失败也要 `eprintln!`，不能 `let _ =` 静默吞掉。
@@ -239,8 +240,8 @@ React (src/) ──invoke──> Rust 命令 (src-tauri/src/git/*) ──读─�
 - **窗口启动请求必须可重复读取**：`get_window_bootstrap` 不能 `mem::take` 初始请求，否则 WebView 刷新后拿不到动作、停在「无法启动窗口」；`WindowSession` 分离 `initial` 与 `pending`，前端同时在捕获阶段拦截 F5 / Ctrl+R。轻量窗口隐藏创建，若前端页面加载失败会永远不显示，`show_after_timeout` 3 秒兜底 show，至少能看到错误页。
 - **前端交互取舍见分册**：顶部栏 / 页签 / 页签状态 / 分组 / 启动恢复 / 草稿 / 读取去重等见 `ui-*` §5；窗口生命周期与 capabilities 以本节和后端代码为准。
 - **窄窗布局用容器查询，侧栏宽度不设上限**：提交图列与工具栏溢出规则见 `ui-workspace §5`；不要恢复固定 `min-width:500`。左侧导航、右侧检查器与变更文件面板可自由拖拽，已移除 160–360 / 180–720 / 300–720 夹取与 CSS 上限，不要恢复。历史布局见 `ui-workspace §3`。
-- **Explorer 菜单 / 目录作用域提交**：动作上下文、16 项整树上限、遗留键清理与 `commit_ex_scoped` 临时 index 见 [`arch/explorer.md`](./arch/explorer.md)；`git stash push -u` 不能带 `--literal-pathspecs`。
-- **Repository 菜单配置文件 / 维护动作只接受白名单**：`edit_repo_file` 限 `.gitignore` / `.git/info/exclude` / `.gitattributes` / `.mailmap` / `.git/config`；`git_maintenance` 仅 `gc` / `delete-index-lock`，删除 `index.lock` 仍需二次确认且不消除外部 Git 竞态。
+- **Explorer 菜单 / 目录作用域提交**：Shell 扩展 DLL、动作上下文、遗留键清理与 `commit_ex_scoped` 临时 index 见 [`arch/explorer.md`](./arch/explorer.md)；`git stash push -u` 不能带 `--literal-pathspecs`。
+- **Repository 菜单配置文件 / 维护动作只接受白名单**：`edit_repo_file` 限 5 个固定配置文件；`git_maintenance` 仅 `gc` / `delete-index-lock`，删锁需二次确认。
 - **exe 始终是 GUI 子系统**：右键菜单每次点击都会新起进程，控制台子系统会先闪一个命令行窗口；调试构建在标准句柄缺失时用 `AttachConsole(ATTACH_PARENT_PROCESS)` 恢复 stdout / stderr。派生 `git` / `explorer.exe` 仍需 `CREATE_NO_WINDOW`。
-- **打包产物只导本次构建**：NSIS / MSI 每次构建都会内嵌时间戳，大小与 SHA256 都会变，不能靠「文件已存在 + 版本号」判断新包。`package.bat` 先 `snapshot` 记录 bundle 内安装包的 size / mtime / birthtime，构建后 `collect` 只导出指纹变化且版本匹配的产物，否则报错而不是发布旧包。`dist/release/` 整目录重建（旧产物清理），unpack 直接取 `target/release` 的 exe（写入 bundle 信息后仍可独立运行），zip 用 `Compress-Archive` 以应用根为根目录并回读校验。
+- **打包产物只导本次构建**：NSIS / MSI 每次构建都会内嵌时间戳，大小与 SHA256 都会变，不能靠「文件已存在 + 版本号」判断新包。`package.bat` 先 `snapshot` 记录旧包指纹，构建后 `collect` 只导出指纹变化且版本匹配的产物。`dist/release/` 整目录重建（旧产物清理），unpack 直接取 `target/release` 的 exe（写入 bundle 信息后仍可独立运行），zip 用 `Compress-Archive` 以应用根为根目录并回读校验。
 - **前端产物与发布产物目录分离**：vite `build.outDir` 设为 `.runtime/dist`，`tauri.conf.json` 的 `frontendDist` 指向 `../.runtime/dist`；项目根 `dist/release/` 只放打包成品。若前端仍输出到 `dist/`，`vite build` 会清空整个目录，把安装包、便携 zip 和 unpack 一起删掉。`clean.bat` 因此保留 `dist/release/`，只清 `.runtime/dist`、打包临时状态与 `src-tauri/target`。

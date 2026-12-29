@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -1381,16 +1381,6 @@ pub fn get_unpushed_commits(
     })
 }
 
-fn paths_args(paths: &[String]) -> GitResult<Vec<String>> {
-    if paths.is_empty() {
-        return Err(GitError::InvalidInput("no paths given".into()));
-    }
-    let mut args = Vec::with_capacity(paths.len() + 1);
-    args.push("--".to_string());
-    args.extend(paths.iter().cloned());
-    Ok(args)
-}
-
 fn expand_rename_paths(
     repo: &git2::Repository,
     paths: &[String],
@@ -1399,12 +1389,15 @@ fn expand_rename_paths(
     if paths.is_empty() {
         return Err(GitError::InvalidInput("no paths given".into()));
     }
-    let mut expanded: Vec<String> = paths
-        .iter()
-        .map(|path| {
-            validate_relative_path(path).map(|path| path.to_string_lossy().replace('\\', "/"))
-        })
-        .collect::<GitResult<_>>()?;
+    // 大文件列表用 HashSet 去重 / 归属判断，避免 O(n²) 扫描导致界面卡顿。
+    let mut selected: HashSet<String> = HashSet::new();
+    let mut unique: Vec<String> = Vec::with_capacity(paths.len());
+    for path in paths {
+        let normalized = validate_relative_path(path)?.to_string_lossy().replace('\\', "/");
+        if selected.insert(normalized.clone()) {
+            unique.push(normalized);
+        }
+    }
     let mut options = git2::StatusOptions::new();
     options
         .include_untracked(true)
@@ -1435,20 +1428,81 @@ fn expand_rename_paths(
             .new_file()
             .path()
             .map(|path| path.to_string_lossy().replace('\\', "/"));
-        let selected = expanded
-            .iter()
-            .any(|path| Some(path) == old_path.as_ref() || Some(path) == new_path.as_ref());
-        if selected {
-            expanded.extend([old_path, new_path].into_iter().flatten());
-        }
-    }
-    let mut unique = Vec::new();
-    for path in expanded {
-        if !unique.contains(&path) {
-            unique.push(path);
+        let matched = old_path
+            .as_ref()
+            .is_some_and(|path| selected.contains(path))
+            || new_path
+                .as_ref()
+                .is_some_and(|path| selected.contains(path));
+        if matched {
+            for path in [old_path, new_path].into_iter().flatten() {
+                if selected.insert(path.clone()) {
+                    unique.push(path);
+                }
+            }
         }
     }
     Ok(unique)
+}
+
+/// `--pathspec-from-file=- --pathspec-file-nul` 输入：NUL 分隔，避免 Windows
+/// 命令行 32K 限制（大量文件时 `CreateProcess` 会报 os error 206）。
+fn pathspec_bytes(paths: &[String]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for path in paths {
+        bytes.extend_from_slice(path.as_bytes());
+        bytes.push(0);
+    }
+    bytes
+}
+
+fn run_git_pathspec_stdin(
+    repo_path: &str,
+    mut args: Vec<String>,
+    paths: &[String],
+) -> GitResult<String> {
+    args.push("--pathspec-from-file=-".into());
+    args.push("--pathspec-file-nul".into());
+    run_git_with_stdin(repo_path, &args, &pathspec_bytes(paths))
+}
+
+/// 部分命令（如 `git clean`）不支持 pathspec-from-file；按 Windows 命令行
+/// 长度预算切分参数列表，逐批执行并合并输出。
+const MAX_GIT_ARG_BYTES: usize = 20_000;
+
+fn chunk_paths(paths: &[String]) -> Vec<&[String]> {
+    let mut chunks = Vec::new();
+    let mut start = 0;
+    while start < paths.len() {
+        let mut bytes = 0usize;
+        let mut end = start;
+        while end < paths.len() {
+            let length = paths[end].len() + 3;
+            if end > start && bytes + length > MAX_GIT_ARG_BYTES {
+                break;
+            }
+            bytes += length;
+            end += 1;
+        }
+        chunks.push(&paths[start..end]);
+        start = end;
+    }
+    chunks
+}
+
+fn run_git_paths_chunked(
+    repo_path: &str,
+    prefix: &[&str],
+    paths: &[String],
+) -> GitResult<String> {
+    let mut output = String::new();
+    for chunk in chunk_paths(paths) {
+        let mut args: Vec<String> = prefix.iter().map(|arg| (*arg).to_owned()).collect();
+        args.push("--".into());
+        args.extend(chunk.iter().cloned());
+        output.push_str(&run_git(repo_path, &args)?);
+    }
+    Ok(output)
 }
 
 fn validate_add_filter(filter: &str) -> GitResult<String> {
@@ -1505,25 +1559,25 @@ pub fn stage_files(path: String, paths: Vec<String>) -> GitResult<String> {
 fn stage_files_with_lease(path: &str, paths: &[String], _write: &WriteLease) -> GitResult<String> {
     let repo = open(path)?;
     let paths = expand_rename_paths(&repo, paths, false)?;
-    let mut args = vec!["add".to_string()];
-    args.extend(paths_args(&paths)?);
-    run_git(&path, &args)
+    run_git_pathspec_stdin(path, vec!["add".into()], &paths)
 }
 
 pub fn unstage_files(path: String, paths: Vec<String>) -> GitResult<String> {
     let _write = acquire_write(&path)?;
     let repo = open(&path)?;
     let paths = expand_rename_paths(&repo, &paths, true)?;
-    let mut args = vec!["restore".to_string(), "--staged".to_string()];
-    args.extend(paths_args(&paths)?);
     // 新仓库还没有 HEAD 时 restore --staged 会失败，退回 reset
-    match run_git(&path, &args) {
+    match run_git_pathspec_stdin(
+        &path,
+        vec!["restore".into(), "--staged".into()],
+        &paths,
+    ) {
         Ok(out) => Ok(out),
-        Err(_) => {
-            let mut args = vec!["reset".to_string(), "-q".to_string()];
-            args.extend(paths_args(&paths)?);
-            run_git(&path, &args)
-        }
+        Err(_) => run_git_pathspec_stdin(
+            &path,
+            vec!["reset".into(), "-q".into()],
+            &paths,
+        ),
     }
 }
 
@@ -2037,6 +2091,50 @@ pub fn remote_remove(path: String, name: String) -> GitResult<String> {
         &path,
         &["remote".into(), "remove".into(), "--".into(), name],
     )
+}
+
+/// 为本地分支写入上游配置（`branch.<name>.remote` / `branch.<name>.merge`）。
+/// 不要求远程跟踪引用已抓取到本地，等价于 `git push --set-upstream` 写入的配置。
+pub fn set_branch_upstream(
+    path: String,
+    branch: String,
+    remote: String,
+    remote_branch: Option<String>,
+) -> GitResult<String> {
+    let _write = acquire_write(&path)?;
+    let repo = open(&path)?;
+    validate_ref_name(&branch, "heads")?;
+    if repo.find_branch(&branch, git2::BranchType::Local).is_err() {
+        return Err(GitError::InvalidInput(format!(
+            "local branch not found: {branch}"
+        )));
+    }
+    validate_remote(&repo, &remote)?;
+    let target = remote_branch.unwrap_or_else(|| branch.clone());
+    validate_ref_name(&target, "heads")?;
+    let remote_key = format!("branch.{branch}.remote");
+    let merge_key = format!("branch.{branch}.merge");
+    run_git(
+        &path,
+        &[
+            "config".into(),
+            "--local".into(),
+            "--replace-all".into(),
+            remote_key,
+            remote.clone(),
+        ],
+    )?;
+    run_git(
+        &path,
+        &[
+            "config".into(),
+            "--local".into(),
+            "--replace-all".into(),
+            merge_key,
+            format!("refs/heads/{target}"),
+        ],
+    )?;
+    Ok(format!("branch.{branch}.remote={remote}"))
 }
 
 pub fn fetch(path: String, remote: Option<String>) -> GitResult<String> {
@@ -2596,9 +2694,7 @@ pub fn discard_files(path: String, paths: Vec<String>) -> GitResult<String> {
     for file in &paths {
         validate_relative_path(file)?;
     }
-    let mut args = vec!["restore".to_string(), "--worktree".to_string()];
-    args.extend(paths_args(&paths)?);
-    run_git(&path, &args)
+    run_git_pathspec_stdin(&path, vec!["restore".into(), "--worktree".into()], &paths)
 }
 
 fn validate_rename_name(name: &str) -> GitResult<&str> {
@@ -2752,12 +2848,25 @@ pub fn reset_changes(path: String, paths: Vec<String>, delete_new: bool) -> GitR
         return Ok(output);
     }
 
+    // 一次性读取状态快照，避免逐文件 `status_file` 在上万文件时反复全仓扫描。
+    let mut status_options = git2::StatusOptions::new();
+    status_options
+        .include_untracked(true)
+        .recurse_untracked_dirs(true);
+    let snapshot = repo.statuses(Some(&mut status_options))?;
+    let mut status_by_path = std::collections::HashMap::new();
+    for entry in snapshot.iter() {
+        if let Some(path) = entry.path() {
+            status_by_path.insert(path.replace('\\', "/"), entry.status());
+        }
+    }
     let mut restore = Vec::new();
     let mut unstage = Vec::new();
     let mut delete = Vec::new();
     for file in paths {
         let relative = validate_relative_path(&file)?;
-        let status = repo.status_file(&relative)?;
+        let key = relative.to_string_lossy().replace('\\', "/");
+        let status = *status_by_path.get(&key).unwrap_or(&git2::Status::empty());
         if status.contains(git2::Status::CONFLICTED) {
             return Err(GitError::InvalidInput(format!(
                 "cannot reset conflicted file: {file}"
@@ -2780,35 +2889,30 @@ pub fn reset_changes(path: String, paths: Vec<String>, delete_new: bool) -> GitR
 
     let mut output = String::new();
     if !unstage.is_empty() {
-        let mut args = vec![
-            "reset".to_string(),
-            "-q".to_string(),
-            "HEAD".into(),
-            "--".into(),
-        ];
-        args.extend(unstage);
-        output.push_str(&run_git(&path, &args)?);
+        output.push_str(&run_git_pathspec_stdin(
+            &path,
+            vec!["reset".into(), "-q".into(), "HEAD".into()],
+            &unstage,
+        )?);
     }
     if !restore.is_empty() {
-        let mut args = vec![
-            "restore".to_string(),
-            "--source=HEAD".into(),
-            "--staged".into(),
-            "--worktree".into(),
-            "--".into(),
-        ];
-        args.extend(restore);
-        output.push_str(&run_git(&path, &args)?);
+        output.push_str(&run_git_pathspec_stdin(
+            &path,
+            vec![
+                "restore".into(),
+                "--source=HEAD".into(),
+                "--staged".into(),
+                "--worktree".into(),
+            ],
+            &restore,
+        )?);
     }
     if !delete.is_empty() {
-        let mut args = vec![
-            "clean".to_string(),
-            "-f".to_string(),
-            "-d".into(),
-            "--".into(),
-        ];
-        args.extend(delete);
-        output.push_str(&run_git(&path, &args)?);
+        output.push_str(&run_git_paths_chunked(
+            &path,
+            &["clean", "-f", "-d"],
+            &delete,
+        )?);
     }
     Ok(output)
 }
@@ -2844,9 +2948,7 @@ pub fn delete_untracked_files(path: String, paths: Vec<String>) -> GitResult<Str
             )));
         }
     }
-    let mut args = vec!["clean".to_string(), "-f".to_string()];
-    args.extend(paths_args(&paths)?);
-    run_git(&path, &args)
+    run_git_paths_chunked(&path, &["clean", "-f"], &paths)
 }
 
 fn contains_conflict_markers(content: &str) -> bool {

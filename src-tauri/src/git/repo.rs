@@ -23,6 +23,8 @@ pub struct BranchInfo {
     pub is_head: bool,
     pub is_remote: bool,
     pub oid: String,
+    /// 本地分支的上游（`<remote>/<branch>`）；未配置或远程分支为 null。
+    pub upstream: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -269,6 +271,7 @@ pub fn resolve_ignore_target(path: String) -> GitResult<ExplorerTarget> {
 
 pub fn get_branches(path: String) -> GitResult<Vec<BranchInfo>> {
     let repo = open(&path)?;
+    let config = repo.config()?;
     let mut branches = Vec::new();
     for item in repo.branches(None)? {
         let (branch, kind) = item?;
@@ -277,15 +280,30 @@ pub fn get_branches(path: String) -> GitResult<Vec<BranchInfo>> {
         if reference.symbolic_target().is_some() {
             continue;
         }
+        let name = branch.name()?.unwrap_or_default().to_string();
+        let is_remote = kind == git2::BranchType::Remote;
+        let upstream = if is_remote || name.is_empty() {
+            None
+        } else {
+            let remote = config.get_string(&format!("branch.{name}.remote")).ok();
+            let merge = config.get_string(&format!("branch.{name}.merge")).ok();
+            remote.zip(merge).map(|(remote, merge)| {
+                format!(
+                    "{remote}/{}",
+                    merge.strip_prefix("refs/heads/").unwrap_or(&merge)
+                )
+            })
+        };
         let oid = reference
             .target()
             .map(|o| o.to_string())
             .unwrap_or_default();
         branches.push(BranchInfo {
-            name: branch.name()?.unwrap_or_default().to_string(),
+            name,
             is_head: branch.is_head(),
-            is_remote: kind == git2::BranchType::Remote,
+            is_remote,
             oid,
+            upstream,
         });
     }
     branches.sort_by(|a, b| a.is_remote.cmp(&b.is_remote).then(a.name.cmp(&b.name)));

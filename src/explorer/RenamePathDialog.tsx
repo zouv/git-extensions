@@ -79,8 +79,12 @@ export default function RenamePathDialog({ repoPath, relativePath, onClose, onCh
     </button>
   </>}>
     <form className="dialog-form" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+      <div className="settings-preview-box rename-preview">
+        <div><span className="muted">原路径：</span><code>{relativePath}</code></div>
+        <div><span className="muted">新路径：</span><code>{parent}{name.trim() || "…"}</code></div>
+      </div>
       <label>
-        <span className="settings-note">新名称（仅改名，不移动目录）</span>
+        <span>新名称（仅改名，不移动目录）</span>
         <input
           ref={inputRef}
           data-autofocus
@@ -90,12 +94,6 @@ export default function RenamePathDialog({ repoPath, relativePath, onClose, onCh
           aria-label="新名称"
         />
       </label>
-      <div className="settings-note">
-        {parent && <span>{parent}</span>}
-        <strong>{original}</strong>
-        <span> → </span>
-        <strong>{name.trim() || "…"}</strong>
-      </div>
       <div className="settings-note">通过 <code>git mv</code> 执行；未跟踪的文件或目录请先用 Add files 加入索引。仓库根目录不能重命名。</div>
       {error && <InlineError message={error} />}
     </form>

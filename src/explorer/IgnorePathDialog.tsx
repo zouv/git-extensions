@@ -73,27 +73,43 @@ export default function IgnorePathDialog({ repoPath, relativePath, scope, onClos
   };
 
   const disabled = busy || repoBusy;
+  const gitignorePath = location === "parent" && initial.parentDir
+    ? `${repoPath.replace(/[\\/]+$/, "")}/${initial.parentDir}/.gitignore`
+    : `${repoPath.replace(/[\\/]+$/, "")}/.gitignore`;
+  const previewPath = location === "parent" && initial.parentDir
+    ? `${initial.parentDir}/${pattern.trim()}`
+    : pattern.trim();
+
   return <Dialog title="添加到 ignore" onClose={onClose} busy={disabled} footer={<>
     <button disabled={disabled} onClick={onClose}>取消</button>
     <button className="primary" disabled={disabled || !pattern.trim()} onClick={() => void submit()}>
-      {busy ? "添加中…" : "添加"}
+      {busy ? "添加中…" : "添加规则"}
     </button>
   </>}>
     <div className="dialog-form">
-      <label><span>目标</span><input readOnly value={relativePath} /></label>
-      <fieldset disabled={disabled}>
+      <dl className="dialog-kv">
+        <dt>目标</dt><dd className="mono">{relativePath}</dd>
+        <dt>写入文件</dt><dd className="mono">{gitignorePath}</dd>
+      </dl>
+      <fieldset className="dialog-section" disabled={disabled}>
         <legend>写入位置</legend>
         <label className="radio-row">
           <input type="radio" name="ignore-location" checked={location === "root"} onChange={() => chooseLocation("root")} />
-          <span>项目根目录 <code>.gitignore</code></span>
+          <span>仓库根目录 <code>.gitignore</code>（按仓库根相对路径匹配）</span>
         </label>
         <label className="radio-row">
           <input type="radio" name="ignore-location" checked={location === "parent"} onChange={() => chooseLocation("parent")} />
-          <span>所属目录 <code>{initial.parentDir || "."}/.gitignore</code></span>
+          <span>所属目录 <code>{initial.parentDir || "."}/.gitignore</code>（只在该目录及子目录生效）</span>
         </label>
       </fieldset>
-      <label><span>ignore 规则</span><input data-autofocus disabled={disabled} value={pattern} onChange={(event) => setPattern(event.target.value)} /></label>
-      <div className="settings-note">根目录规则按仓库根路径匹配；所属目录规则只在该目录及其子目录生效。已存在的相同规则不会重复写入。</div>
+      <label className="dialog-field"><span>ignore 规则</span>
+        <input data-autofocus disabled={disabled} value={pattern} onChange={(event) => setPattern(event.target.value)} />
+      </label>
+      <div className="settings-preview-box">
+        <span className="muted">规则预览：</span><code>{pattern.trim() || "（空）"}</code>
+        {location === "parent" && initial.parentDir && pattern.trim() && <div className="muted">生效位置：{previewPath}</div>}
+      </div>
+      <div className="settings-note">已存在的相同规则不会重复写入。</div>
       {error && <div className="inline-error" role="alert">{error}</div>}
     </div>
   </Dialog>;

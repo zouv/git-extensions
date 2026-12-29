@@ -5,7 +5,7 @@ import ts from "typescript";
 
 const source = await readFile(new URL("../src/viewState.ts", import.meta.url), "utf8");
 const url = "data:text/javascript;base64," + Buffer.from(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText).toString("base64");
-const { parsePatch, buildInlineRows, buildSplitRows, isHunkRow, buildDiffOverviewRanges, activeHunkIndex } = await import(url);
+const { parsePatch, buildInlineRows, buildSplitRows, isHunkRow, buildDiffOverviewRanges, buildDiffChangeRanges, activeHunkIndex } = await import(url);
 
 const PATCH = [
   "diff --git a/a.txt b/a.txt",
@@ -113,4 +113,34 @@ test("上一处 / 下一处差异：底部边界与首块定位", () => {
   assert.equal(activeHunkIndex([0, 5000], 4600, 400, 5000), 1);
   // 内容不足一屏时不做“已在底部”推断。
   assert.equal(activeHunkIndex([10, 30], 0, 500, 100), -1);
+});
+
+
+test("差异块：连续新增 / 删除合并为定位目标并区分多个块", () => {
+  const parsed = parsePatch([
+    "diff --git a/a.txt b/a.txt",
+    "--- a/a.txt",
+    "+++ b/a.txt",
+    "@@ -1,7 +1,7 @@",
+    " a",
+    "-b",
+    "+B",
+    " c",
+    " d",
+    "-e",
+    "+E",
+    " f",
+  ].join("\n"));
+  // split：每个变更对是一行，且左右配对的行同属一个块。
+  assert.deepEqual(
+    buildDiffChangeRanges(buildSplitRows(parsed.lines, false, new Set())),
+    [{ start: 5, end: 5, hunkIndex: 0 }, { start: 8, end: 8, hunkIndex: 0 }],
+  );
+  // inline：连续删除 / 新增行合成同一块，同一 hunk 内多个块可分别定位。
+  assert.deepEqual(
+    buildDiffChangeRanges(buildInlineRows(parsed.lines, false, new Set())),
+    [{ start: 5, end: 6, hunkIndex: 0 }, { start: 9, end: 10, hunkIndex: 0 }],
+  );
+  // 纯上下文 / meta 没有差异目标。
+  assert.deepEqual(buildDiffChangeRanges(buildInlineRows(parsePatch(PATCH).lines.slice(0, 5), false, new Set())), []);
 });

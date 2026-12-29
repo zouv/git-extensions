@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from "react";
 import { api } from "../api";
 import { buildFileTreeRows, extractHunkPatch, fileRowIndent, rangeSelection } from "../viewState";
@@ -57,6 +57,47 @@ function sameDiff(a: FileDiff, b: FileDiff): boolean {
     && a.isBinary === b.isBinary && a.truncated === b.truncated && a.patch === b.patch;
 }
 
+
+const CHANGE_ROW_HEIGHT = 27;
+const CHANGE_LIST_OVERSCAN = 6;
+
+interface ChangeListData {
+  scopedEntries: StatusEntry[];
+  rows: FileTreeRow<StatusEntry>[];
+  visibleFiles: StatusEntry[];
+  rowIndexByPath: Map<string, number>;
+}
+
+/** 只按输入变化重算筛选 / 排序 / 目录树；大仓库（上万文件）不能每次渲染都重建。 */
+function buildChangeListData(
+  entries: StatusEntry[],
+  scopePath: string | null,
+  filter: string,
+  viewMode: string,
+  collapsed: ReadonlySet<string>,
+): ChangeListData {
+  const inScope = (path: string) => !scopePath || path === scopePath || path.startsWith(`${scopePath}/`);
+  const scopedEntries = entries.filter((entry) => inScope(entry.path));
+  const query = filter.trim().toLowerCase();
+  const filtered = query ? scopedEntries.filter((entry) => entry.path.toLowerCase().includes(query)) : scopedEntries;
+  const sorted = viewMode === "tree" ? filtered : [...filtered].sort((a, b) => a.path.localeCompare(b.path));
+  let rows: FileTreeRow<StatusEntry>[];
+  if (viewMode === "tree") {
+    rows = buildFileTreeRows(sorted.map((entry, index) => ({ path: entry.path, index, value: entry })), collapsed);
+  } else {
+    rows = sorted.map((entry, index) => ({ kind: "file", value: entry, index, depth: 0 }));
+  }
+  const visibleFiles: StatusEntry[] = [];
+  const rowIndexByPath = new Map<string, number>();
+  rows.forEach((row, index) => {
+    if (row.kind === "file") {
+      visibleFiles.push(row.value);
+      rowIndexByPath.set(row.value.path, index);
+    }
+  });
+  return { scopedEntries, rows, visibleFiles, rowIndexByPath };
+}
+
 export default function ChangesPanel(props: Props) {
   const { repoPath, status } = props;
   /** 行选中：Ctrl+A / Ctrl+点击 / Shift+点击维护，也决定「暂存选中」的批量范围。 */
@@ -91,13 +132,69 @@ export default function ChangesPanel(props: Props) {
   const listsRef = useRef<HTMLDivElement>(null);
   /** 每侧列表的多选锚点：Shift+点击从这里扩展范围。 */
   const selectionAnchor = useRef<Record<Side, string | null>>({ staged: null, unstaged: null });
+  /** 大文件列表虚拟滚动：只渲染可视区域附近的行。 */
+  const listRefs = useRef<Record<Side, HTMLDivElement | null>>({ staged: null, unstaged: null });
+  const [listView, setListView] = useState<Record<Side, { top: number; height: number }>>({
+    staged: { top: 0, height: 320 },
+    unstaged: { top: 0, height: 320 },
+  });
   const commitTitleRef = useRef<HTMLInputElement>(null);
   const initialPathApplied = useRef(false);
   const scopePath = props.scopePath ?? null;
   const inScope = (path: string) => !scopePath || path === scopePath || path.startsWith(`${scopePath}/`);
   const listSplit = props.listSplit ?? 0.5;
   const scoped = (entries: StatusEntry[]) => entries.filter((entry) => inScope(entry.path));
-  const scopedStaged = scoped(status.staged);
+  const scopedStaged = useMemo(
+    () => status.staged.filter((entry) => inScope(entry.path)),
+    [status.staged, scopePath],
+  );
+  const unstagedData = useMemo(
+    () => buildChangeListData(status.unstaged, scopePath, filter, viewMode, collapsed),
+    [status.unstaged, scopePath, filter, viewMode, collapsed],
+  );
+  const stagedData = useMemo(
+    () => buildChangeListData(status.staged, scopePath, filter, viewMode, collapsed),
+    [status.staged, scopePath, filter, viewMode, collapsed],
+  );
+  const listData: Record<Side, ChangeListData> = { staged: stagedData, unstaged: unstagedData };
+
+  useLayoutEffect(() => {
+    const observer = new ResizeObserver(() => {
+      setListView((prev) => {
+        let next = prev;
+        for (const side of ["staged", "unstaged"] as const) {
+          const height = listRefs.current[side]?.clientHeight;
+          if (height && height !== prev[side].height) {
+            next = { ...next, [side]: { ...next[side], height } };
+          }
+        }
+        return next;
+      });
+    });
+    for (const side of ["staged", "unstaged"] as const) {
+      const element = listRefs.current[side];
+      if (element) observer.observe(element);
+    }
+    return () => observer.disconnect();
+  }, []);
+
+  const scrollRowIntoView = (side: Side, path: string) => {
+    const container = listRefs.current[side];
+    const index = listData[side].rowIndexByPath.get(path);
+    if (!container || index === undefined) return;
+    const top = index * CHANGE_ROW_HEIGHT;
+    if (top < container.scrollTop) container.scrollTop = top;
+    else if (top + CHANGE_ROW_HEIGHT > container.scrollTop + container.clientHeight) {
+      container.scrollTop = top + CHANGE_ROW_HEIGHT - container.clientHeight;
+    }
+  };
+
+  useEffect(() => {
+    if (!preview) return;
+    scrollRowIntoView(preview.side, preview.path);
+    // 只跟随预览路径切换；列表数据刷新不主动改变滚动位置。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preview?.side, preview?.path]);
 
   useEffect(() => {
     if (props.focusCommitSignal) commitTitleRef.current?.focus();
@@ -140,12 +237,27 @@ export default function ChangesPanel(props: Props) {
     return diffs.find((d) => d.path === file.path || d.oldPath === file.path) ?? null;
   }, [repoPath, previewSide]);
 
+  const statusPathSets = useMemo(() => ({
+    staged: new Set(status.staged.map((entry) => entry.path)),
+    unstaged: new Set(status.unstaged.map((entry) => entry.path)),
+  }), [status.staged, status.unstaged]);
   useEffect(() => {
     previewRequest.current += 1;
-    setSelected((prev) => ({
-      staged: new Set([...prev.staged].filter((path) => status.staged.some((entry) => entry.path === path))),
-      unstaged: new Set([...prev.unstaged].filter((path) => status.unstaged.some((entry) => entry.path === path))),
-    }));
+    setSelected((prev) => {
+      const prune = (current: Set<string>, available: Set<string>) => {
+        let kept: Set<string> | null = null;
+        for (const path of current) {
+          if (!available.has(path)) {
+            if (!kept) kept = new Set(current);
+            kept.delete(path);
+          }
+        }
+        return kept ?? current;
+      };
+      const staged = prune(prev.staged, statusPathSets.staged);
+      const unstaged = prune(prev.unstaged, statusPathSets.unstaged);
+      return staged === prev.staged && unstaged === prev.unstaged ? prev : { staged, unstaged };
+    });
     if (!preview) return;
     const entries = preview.side === "staged" ? status.staged : status.unstaged;
     if (!entries.some((entry) => entry.path === preview.path)) {
@@ -201,7 +313,7 @@ export default function ChangesPanel(props: Props) {
   const targetPaths = (side: Side) => selected[side];
   /** 常规列表多选：Ctrl / Meta 切换行选中，Shift 从锚点扩展范围，普通点击只预览并单选。 */
   const onRowClick = (event: ReactMouseEvent<HTMLDivElement>, side: Side, entry: StatusEntry, visible: StatusEntry[]) => {
-    event.currentTarget.parentElement?.focus({ preventScroll: true });
+    event.currentTarget.closest<HTMLElement>(".changes-items")?.focus({ preventScroll: true });
     if (worktreeFile && editorDirty && (side !== "unstaged" || entry.path !== worktreeFile.path)) { props.setMessage("请先保存或放弃当前文件修改"); return; }
     if (entry.status === "conflicted") { props.onOpenConflict(); return; }
     if (event.shiftKey) {
@@ -448,7 +560,8 @@ export default function ChangesPanel(props: Props) {
     })();
   };
 
-  const listKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>, side: Side, visible: StatusEntry[]) => {
+  const listKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>, side: Side, data: ChangeListData) => {
+    const visible = data.visibleFiles;
     if ((event.target as HTMLElement).closest("input, button, textarea, select")) return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") {
       // 常规列表交互：Ctrl+A 选中当前（过滤后且未被折叠）列表的全部文件。
@@ -466,7 +579,11 @@ export default function ChangesPanel(props: Props) {
       event.preventDefault();
       const target = visible[index < 0 ? 0 : index];
       const row = [...event.currentTarget.querySelectorAll<HTMLElement>(".changes-item")].find((element) => element.dataset.path === target.path);
-      openMenuAt(target, row ?? null);
+      if (row) openMenuAt(target, row);
+      else {
+        const rect = event.currentTarget.getBoundingClientRect();
+        setMenu({ x: rect.left + 40, y: rect.top + 40, side, kind: "file", entry: target });
+      }
       return;
     }
     if (event.key === "Enter" || event.key === " ") {
@@ -488,8 +605,7 @@ export default function ChangesPanel(props: Props) {
     const target = visible[next];
     if (!target) return;
     void showPreview(side, target.path);
-    const row = [...event.currentTarget.querySelectorAll<HTMLElement>(".changes-item")].find((element) => element.dataset.path === target.path);
-    row?.scrollIntoView({ block: "nearest" });
+    scrollRowIntoView(side, target.path);
   };
 
   const resizeLists = (delta: number) => {
@@ -498,16 +614,15 @@ export default function ChangesPanel(props: Props) {
     props.onListSplit(Math.min(0.85, Math.max(0.15, listSplit + delta / Math.max(1, height))));
   };
 
-  const renderList = (side: Side, entries: StatusEntry[]) => {
-    const scopedEntries = scoped(entries);
-    const filtered = scopedEntries.filter((entry) => entry.path.toLowerCase().includes(filter.trim().toLowerCase()));
-    const sorted = viewMode === "tree" ? [...filtered].sort((a, b) => a.path.localeCompare(b.path)) : filtered;
-    const rows: FileTreeRow<StatusEntry>[] = viewMode === "tree"
-      ? buildFileTreeRows(sorted.map((entry, index) => ({ path: entry.path, index, value: entry })), collapsed)
-      : sorted.map((entry, index) => ({ kind: "file", value: entry, index, depth: 0 }));
-    const fileRows = rows.filter((row): row is Extract<FileTreeRow<StatusEntry>, { kind: "file" }> => row.kind === "file");
-    const visibleFiles = fileRows.map((row) => row.value);
-    const activeRow = preview?.side === side ? fileRows.find((row) => row.value.path === preview.path) : undefined;
+  const renderList = (side: Side, data: ChangeListData) => {
+    const { rows, visibleFiles, scopedEntries } = data;
+    const view = listView[side];
+    const first = Math.max(0, Math.floor(view.top / CHANGE_ROW_HEIGHT) - CHANGE_LIST_OVERSCAN);
+    const last = Math.min(rows.length, Math.ceil((view.top + Math.max(view.height, 1)) / CHANGE_ROW_HEIGHT) + CHANGE_LIST_OVERSCAN);
+    const activeRowIndex = preview?.side === side ? data.rowIndexByPath.get(preview.path) : undefined;
+    const activeRow = activeRowIndex !== undefined && rows[activeRowIndex]?.kind === "file"
+      ? rows[activeRowIndex] as Extract<FileTreeRow<StatusEntry>, { kind: "file" }>
+      : undefined;
     const stageLabel = side === "staged" ? "取消暂存" : "暂存";
     return <section className="changes-list">
       <div className="changes-list-header">
@@ -537,61 +652,72 @@ export default function ChangesPanel(props: Props) {
       </div>
       <div
         className="changes-items"
+        ref={(element) => { listRefs.current[side] = element; }}
         role="listbox"
         aria-label={side === "staged" ? "已暂存文件" : "未暂存文件"}
         aria-activedescendant={activeRow ? `changes-${side}-${activeRow.index}` : undefined}
         tabIndex={0}
-        onKeyDown={(event) => listKeyDown(event, side, visibleFiles)}
+        onScroll={(event) => {
+          const top = event.currentTarget.scrollTop;
+          setListView((prev) => prev[side].top === top ? prev : { ...prev, [side]: { ...prev[side], top } });
+        }}
+        onKeyDown={(event) => listKeyDown(event, side, data)}
       >
-        {rows.map((row) => {
-          if (row.kind === "dir") {
-            const folded = collapsed.has(row.path);
+        <div className="changes-virtual-list" style={{ height: rows.length * CHANGE_ROW_HEIGHT }}>
+          {rows.slice(first, last).map((row, offset) => {
+            const rowIndex = first + offset;
+            const position = { top: rowIndex * CHANGE_ROW_HEIGHT };
+            if (row.kind === "dir") {
+              const folded = collapsed.has(row.path);
+              return (
+                <div key={`${side}-dir-${row.path}`} className="changes-virtual-row" style={position}>
+                  <button
+                    className="file-tree-dir"
+                    tabIndex={-1}
+                    title={row.path}
+                    onClick={() => setCollapsed((prev) => { const next = new Set(prev); if (next.has(row.path)) next.delete(row.path); else next.add(row.path); return next; })}
+                    onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, side, kind: "dir", dir: row.path }); }}
+                  >
+                    <TreeIndents depth={row.depth} />
+                    <TreeDisclosure folded={folded} />
+                    <TreeFolderIcon folded={folded} />
+                    <span className="tree-dir-name">{row.path.split("/").pop()}</span>
+                  </button>
+                </div>
+              );
+            }
+            const { name, dir } = splitFilePath(row.value.path);
             return (
-              <button
-                key={`${side}-dir-${row.path}`}
-                className="file-tree-dir"
-                tabIndex={-1}
-                title={row.path}
-                onClick={() => setCollapsed((prev) => { const next = new Set(prev); if (next.has(row.path)) next.delete(row.path); else next.add(row.path); return next; })}
-                onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, side, kind: "dir", dir: row.path }); }}
-              >
-                <TreeIndents depth={row.depth} />
-                <TreeDisclosure folded={folded} />
-                <TreeFolderIcon folded={folded} />
-                <span className="tree-dir-name">{row.path.split("/").pop()}</span>
-              </button>
+              <div key={`${side}-${row.value.path}`} className="changes-virtual-row" style={position}>
+                <div
+                  id={`changes-${side}-${row.index}`}
+                  className={`changes-item mode-${viewMode}${selected[side].has(row.value.path) ? " selected" : ""}${preview?.path === row.value.path && preview.side === side ? " preview" : ""}${row.value.status === "conflicted" ? " conflicted" : ""}`}
+                  data-path={row.value.path}
+                  role="option"
+                  aria-selected={selected[side].has(row.value.path)}
+                  onClick={(event) => onRowClick(event, side, row.value, visibleFiles)}
+                  onDoubleClick={() => { if (row.value.status !== "conflicted") stagePaths(side, [row.value.path]); }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    // 右击未选中的行时切换为单选；右击多选内的行保留整个选择供批量操作。
+                    if (!selected[side].has(row.value.path)) {
+                      selectionAnchor.current[side] = row.value.path;
+                      setSelected((prev) => ({ ...prev, [side]: new Set([row.value.path]) }));
+                    }
+                    setMenu({ x: e.clientX, y: e.clientY, side, kind: "file", entry: row.value });
+                  }}
+                  title={row.value.path}
+                >
+                  <TreeIndents depth={fileRowIndent(row.depth)} />
+                  <span className={`file-status status-${row.value.status}`}>{row.value.status === "conflicted" ? "!" : row.value.status[0].toUpperCase()}</span>
+                  <span className="file-path">{viewMode === "path" ? row.value.path : name}</span>
+                  {viewMode === "file-dir" && dir && <span className="file-dir">{dir}</span>}
+                  {row.value.status === "conflicted" && <Icon name="conflict" size={14} />}
+                </div>
+              </div>
             );
-          }
-          const { name, dir } = splitFilePath(row.value.path);
-          return (
-            <div
-              key={`${side}-${row.value.path}`}
-              id={`changes-${side}-${row.index}`}
-              className={`changes-item mode-${viewMode}${selected[side].has(row.value.path) ? " selected" : ""}${preview?.path === row.value.path && preview.side === side ? " preview" : ""}${row.value.status === "conflicted" ? " conflicted" : ""}`}
-              data-path={row.value.path}
-              role="option"
-              aria-selected={selected[side].has(row.value.path)}
-              onClick={(event) => onRowClick(event, side, row.value, visibleFiles)}
-              onDoubleClick={() => { if (row.value.status !== "conflicted") stagePaths(side, [row.value.path]); }}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                // 右击未选中的行时切换为单选；右击多选内的行保留整个选择供批量操作。
-                if (!selected[side].has(row.value.path)) {
-                  selectionAnchor.current[side] = row.value.path;
-                  setSelected((prev) => ({ ...prev, [side]: new Set([row.value.path]) }));
-                }
-                setMenu({ x: e.clientX, y: e.clientY, side, kind: "file", entry: row.value });
-              }}
-              title={row.value.path}
-            >
-              <TreeIndents depth={fileRowIndent(row.depth)} />
-              <span className={`file-status status-${row.value.status}`}>{row.value.status === "conflicted" ? "!" : row.value.status[0].toUpperCase()}</span>
-              <span className="file-path">{viewMode === "path" ? row.value.path : name}</span>
-              {viewMode === "file-dir" && dir && <span className="file-dir">{dir}</span>}
-              {row.value.status === "conflicted" && <Icon name="conflict" size={14} />}
-            </div>
-          );
-        })}
+          })}
+        </div>
         {visibleFiles.length === 0 && <div className="panel-hint">{scopedEntries.length === 0 ? "（空）" : "无匹配文件"}</div>}
       </div>
     </section>;
@@ -613,11 +739,11 @@ export default function ChangesPanel(props: Props) {
         {props.conflictCount > 0 && <button className="conflict-banner" onClick={props.onOpenConflict}><Icon name="conflict" /><span>{props.conflictCount} 个冲突待解决</span><strong>进入解决 →</strong></button>}
         <div className="changes-lists" ref={listsRef}>
           <div className="changes-list-slot" style={{ flex: `0 0 ${listSplit * 100}%` }}>
-            {renderList("unstaged", status.unstaged)}
+            {renderList("unstaged", unstagedData)}
           </div>
           <SplitHandle direction="horizontal" label="调整未暂存 / 已暂存列表高度" onResize={resizeLists} onReset={() => props.onListSplit?.(0.5)} />
           <div className="changes-list-slot" style={{ flex: 1 }}>
-            {renderList("staged", status.staged)}
+            {renderList("staged", stagedData)}
           </div>
         </div>
         <div className="commit-box">

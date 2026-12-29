@@ -8,8 +8,8 @@
 |---|---|
 | `src-tauri/src/launch.rs` | 21 个固定 `ExplorerAction`、`opens_main_window`、严格 `OsString` 参数解析、`LaunchRequest` |
 | `src-tauri/src/window_host.rs` | 单实例请求路由、按窗口 pending 队列、主窗口确保 / 聚焦、轻量窗口创建、最后窗口退出 |
-| `src-tauri/src/system.rs` / `system/explorer.rs` | 平台能力 IPC；HKCU 平铺分组菜单（分隔线）计划、内嵌图标物化、文件 / 目录上下文、所有权保护、注册 / 注销、回滚与 Shell 刷新 |
-| `src-tauri/src/lib.rs` / `main.rs` | Rebase editor 优先；注册第一个插件 single-instance，创建窗口后按首请求分流 |
+| `src-tauri/src/system.rs` / `system/explorer.rs` | 平台能力 IPC；HKCU 下 Shell 扩展 DLL 的 CLSID / 三种 ContextMenuHandlers 注册（旧注册表级联键自动清理）、菜单配置与内嵌图标物化、所有权保护、注册 / 注销、回滚与 Shell 刷新 |
+| `src-tauri/shell-ext/` / `shell-shared/menu.rs` | `IContextMenu` Shell 扩展 DLL（cdylib，无第三方依赖）：动态读取菜单配置、构建无数量上限的右键菜单并通过 `CreateProcessW` 启动主程序；共享动作表 / 分组 / 上下文规则由主程序与 DLL 同一份源码编译；`build.rs` 在 Windows 构建时编译 DLL 并 `include_bytes!` 嵌入主程序 |
 | `src/main.tsx` / `window_host` 命令 | 启动时先取 `get_window_bootstrap`，分流到完整 App 或单任务窗口；轻量窗口渲染后显示 |
 | `src/App.tsx` | 完整主窗口恢复页签；订阅 `main-launch-available`，串行消费 Open repository / Settings 请求 |
 | `src/explorer/ExplorerWindow.tsx` | 轻量窗口总入口、动作分发、错误 / 关闭保护；不挂载页签、主工作区和持久化 effect |
@@ -25,14 +25,14 @@
 
 | 任务 | 函数 / 锚点 | 约定 |
 |---|---|---|
-| 改菜单项或命令行 | `explorer.rs` 的 `ACTIONS`、`GROUPS`、`ICON_FILES`、`CONTEXTS`、`build_configured_plan`、`command_line` | 同步 `launch.rs::ExplorerAction`、`explorerMenu.ts`（含 `EXPLORER_MENU_GROUPS`、上下文支持表）、`types.ts`；`Context::supports` 区分目录 / 文件动作，Rename / Ignore 只在一级上下文（不进目录背景）；一级键用 `GitExt.Top.NN.action` 紧跟 Git Extensions，二级键用「组前缀.动作序号.action」，三级用 `Others` 容器；整棵级联树（含 Others 子项）超过 16 项只报错不自动迁移 |
+| 改菜单项或命令行 | `shell-shared/menu.rs` 的 `SHELL_ACTIONS`、`shell_action_supported`、`default_placement`；`explorer.rs` 的 `ACTIONS`、`GROUPS`、`ICON_FILES`、`CONTEXTS`（旧注册表布局与测试） | 同步 `launch.rs::ExplorerAction`、`explorerMenu.ts`（含 `EXPLORER_MENU_GROUPS`、上下文支持表）、`types.ts`；主程序与 DLL 共享 `shell-shared/menu.rs`，测试校验 `ACTIONS` 与共享表一致；Rename / Ignore 不进目录背景；不再有 16 项限制 |
 | 改 Add files / Reset file changes | `cli.rs::preview_add_files`、`add_files`、`reset_changes`；`AddFilesDialog.tsx`、`ResetChangesDialog.tsx` | Add files 的 Filter 按 Git pathspec 语义，Show files 走 `--dry-run`；Reset 用 `git restore --source=HEAD --staged --worktree`，可同时 clean 新增文件 |
 | 改 Stash 窗口 | `cli.rs::stash_push_ex`、`StashWindow.tsx` | `stash push` 不能带 `--literal-pathspecs`（会破坏 `-u`）；选中路径用 `:(literal)` 保护；stash diff 复用 `get_commit_files` / `get_commit_file_diff` |
 | 改 Apply patch | `cli.rs::{list_patch_directory,apply_patch_file_ex,apply_patch_directory_ex,get_patch_apply_state,continue_patch,skip_patch,abort_patch}`、`ApplyPatchDialog.tsx` | 自动识别 diff / mailbox；目录按文件名顺序逐个应用；`git am` 冲突在窗口内 continue/skip/abort，并映射为 `applyPatch` 操作状态 |
 | 改 Pull / Push | `cli.rs::{pull_ex_advanced,push_ex_advanced}`、`PullDialog.tsx`、`PushDialog.tsx` | Pull 支持 upstream / 指定 remote+branch / fetch-only / prune / tag 模式；Push 支持 force-with-lease、force、tags、recurse-submodules=check |
 | 改 Branch / Checkout | `cli.rs::{create_branch_ex,checkout_branch_ex,checkout_remote_branch_ex,checkout_revision_ex}`、`BranchDialog.tsx`、`CheckoutRevisionDialog.tsx` | 切换策略 default / stash / reset；创建分支可 checkout / orphan；切换 revision 可 force |
 | 改克隆进度与选项 | `cli.rs::{clone_repository_with_options,list_remote_branches}`、`commands.rs::{clone_repository,clone_repository_with_progress,list_remote_branches}`、`CloneDialog.tsx` | stderr 按 `\r` / `\n` 分行经 `clone-progress` 事件推送；前端按 `operationId` 过滤；branch 经 `validate_ref_name` 校验后以 `--branch` 传递，`initSubmodules` / `depthOne` / `singleBranch` 对应 `--recurse-submodules` / `--depth 1` / `--single-branch`；远程分支只在用户点击「查询远程分支」后用 `git ls-remote --heads --` 只读查询；仍走仓库写互斥与 CLI |
-| 改注册 / 注销 / 布局迁移 | `explorer.rs::build_known_plan`、`reconcile`、`disable_owned_key`、`notify_shell_association_changed` | 三种上下文均纳入 known；成功变更后 `SHChangeNotify(SHCNE_ASSOCCHANGED)`；自动测试不写真实 HKCU |
+| 改注册 / 注销 / 布局迁移 | `explorer.rs::build_shell_plan`、`prepare_shell_dll`、`write_menu_config`、`build_known_plan`、`reconcile`、`disable_owned_key`、`notify_shell_association_changed` | `set_enabled` 写 `menu-config.txt` 与内嵌 DLL（`%LOCALAPPDATA%\git-extensions\bin\git_extensions_shell_<hash>.dll`），注册 HKCU CLSID / InprocServer32 与三种 `ContextMenuHandlers\GitExtensions`；known 同时覆盖旧注册表级联键（自动清理）与 DLL 注册键；成功变更后 `SHChangeNotify(SHCNE_ASSOCCHANGED)`；自动测试不写真实 HKCU |
 | 改窗口路由 | `window_host.rs::route_request`、`queue_main_request`、`create_explorer_window`、`window_destroyed` | 请求先入对应窗口队列再创建窗口；主窗口事件只作唤醒，前端再排空队列 |
 | 改启动参数 | `launch.rs::parse_launch_request`、`opens_main_window` | 只有 Open repository / Settings 进入主窗口；路径允许目录或文件 |
 | 改文件目标 | `repo.rs::resolve_explorer_target`、`history.rs::scoped_history` | 文件从父目录 discover；返回仓库根、scope、相对路径；禁止 `.git` 与逃逸路径 |
@@ -47,10 +47,10 @@
 
 - 设置默认关闭。启用写入 `HKCU\Software\Classes\Directory\shell`、`Directory\Background\shell` 与 `*\shell`；目录传 `%1`、背景传 `%V`、文件传 `%1`。上下文规则与参考项目对齐：克隆 / 新建仓库只在目录上下文；Commit / Pull / Push / View stash / View changes / Checkout / Create branch 只在目录上下文；Open with difftool / Apply patch 只在文件上下文；Add to ignore 对选中的文件或目录有效（目录背景不注册，因为 `%V` 的目标含义不明确）；View history / Open repository / Reset file changes / Add files / Settings / Repository settings / View files 在文件、目录与目录背景中都显示，View history 对文件用 `--follow`、对目录 / 当前文件夹按目录过滤。静态注册表菜单无法判断目录是否为有效 Git 仓库。
 - 菜单位置支持一级 / 二级 / 三级（Others）/ 隐藏。一级项使用 `GitExt.Top.NN.<action>` 键，`T` > `M` 保证它们紧跟 `GitExt.Menu` 之后，并按键名中的全局序号与设置页顺序一致。二级菜单按分组平铺，组间用 `CommandFlags=0x20` 分隔；分组为 Repository & sync（Clone / Commit / Pull / Push / Stash / Changes）、Branches & Repos（Create new repository / Open repository / 分支动作）、Files & history、Settings；超出一级/二级配置的命令由用户显式设为三级，集中到 `Others` 子菜单（`GitExt.Menu\shell\99.Others` → `GitExt.Menu\others\shell\...`）。
-- Windows 对 `ExtendedSubCommandsKey` 生成的整棵级联菜单（Git Extensions 子菜单 + `Others` 及其子项）合计最多渲染 16 个命令；超出部分被系统静默丢弃，且计数按目录 / 文件上下文的实际可用命令分别统计。`validate_levels` 返回错误、设置页提示并禁止保存，不会自动移动用户配置；参考项目使用原生 COM Shell Extension，不受此限。
+- 右键菜单改由 Shell 扩展 DLL（`IContextMenu` / `IShellExtInit`）动态生成，不再使用 `ExtendedSubCommandsKey`，因此没有 16 项限制。DLL 每次弹出菜单读取 `%LOCALAPPDATA%\git-extensions\menu-config.txt`（`exe=` 启动路径、`always=` 始终全部展开、`action=placement` 各项位置），按目录 / 目录背景 / 文件上下文过滤动作并生成 Git Extensions 子菜单（分组分隔线、可选 Others）与一级命令；命令通过 `CreateProcessW` 启动 `<exe> --explorer-action <action> --path <目标>`。DLL 使用 `%LOCALAPPDATA%\git-extensions\menu-icons\*.ico` 作为子菜单图标。旧版注册表级联键仍纳入 known 计划，启用 / 禁用时自动清理。
 - 成功同步（`set_enabled`）后会递归清理 `GitExt.*` 命名空间里带 `GitExtensionsOwner` 标记、但不在 known 计划中的遗留键：旧开发版的分组顺序会产生 `30.03.reset-file-changes` 之类的重复菜单项，既重复显示又占用 16 项容量；清理只删除确认由本应用拥有的键，外部值 / 子键存在时保留父键。
-- 菜单图标由 `ICON_FILES` 内嵌进二进制，启用时写入 `%LOCALAPPDATA%\git-extensions\menu-icons\*.ico`，不在注册表里依赖安装目录或 Tauri resource 路径；写入失败时回落到应用 exe 图标。一级散落命令不写 `Icon` 值，只有 Git Extensions 级联父项保留应用图标；`reconcile` 会按 known 计划删除旧版本留下的一级 Icon 值。图标源文件与生成脚本见 `src-tauri/icons/menu/`、`scripts/generate-menu-icons.ps1`。
-- 级联父键使用 `MUIVerb`，`(Default)` 必须为**值未设置**。`ExtendedSubCommandsKey` 是父键上的 **REG_SZ 相对路径值**（如 `Directory\shell\GitExt.Menu`、`*\shell\GitExt.Menu`），子命令位于该路径对应键的 `shell` 下；字面 `ExtendedSubCommandsKey` 子键或空字符串值都不能让 Explorer 识别级联。此格式以 Windows 自带 `Directory\shell\UpdateEncryptionSettings` 为实测参照，known 计划同时覆盖两种旧布局和旧 `(Default)` 标签。
+- 菜单图标由 `ICON_FILES` 内嵌进二进制，启用时写入 `%LOCALAPPDATA%\git-extensions\menu-icons\*.ico`，供 DLL 读取；一级散落命令不显示图标，Git Extensions 父项使用应用 exe 图标。图标源文件与生成脚本见 `src-tauri/icons/menu/`、`scripts/generate-menu-icons.ps1`。
+- 旧注册表级联布局的 `ExtendedSubCommandsKey` 格式、分组键与 `(Default)` 标签仍保留在 known 计划中仅用于清理；新启用只写 Shell 扩展 DLL 注册键。主窗口启动时若设置里已启用菜单会同步注册一次，升级后自动从旧注册表菜单迁移到 DLL。CLSID 见 `shell-shared/menu.rs::SHELL_CLSID`；InprocServer32 指向按内容哈希命名的 DLL，避免覆盖 Explorer 正加载的旧文件。
 - `main` 先处理内部 Rebase editor，再解析 `--explorer-action <动作> [--path <路径>]`。single-instance 插件必须最先注册；首进程按首请求创建窗口，后续进程只把参数转发给首进程。
 - `window_host` 为每个窗口保存 `initial`（首个请求，重复 bootstrap 时原样返回）与 `pending` 请求。`main` / `open-repository` / `settings` 进入唯一完整主窗口；其余动作各创建 `action-N` 轻量窗口。主窗口已存在时先 `unminimize → show → set_focus`，再入队并 emit `main-launch-available`；前端先订阅事件，再调用 `take_pending_launches` 排空，避免丢请求。
 - 前端启动 `get_window_bootstrap` 决定渲染完整 `App` 或 `ExplorerWindow`；轻量窗口在 `main.tsx` 外层包 `ConfirmProvider`，保证弹窗 dirty 关闭与危险确认可用。确认框挂在 `#root` 末尾、与 `.portable-window` 同级，针对轻量窗口的弹窗样式必须限定为 `.portable-content > .modal-backdrop`，不能写成全局 `body.portable-window .modal-backdrop`（静态铺满内容区的规则会把确认框排到 100vh 之外，表现为右键菜单点了没反应）。轻量窗口隐藏创建，React 提交后调用 `show_current_window`；若前端页面加载失败（例如菜单指向的 dev 构建没有 Vite 服务），`show_after_timeout` 会在 3 秒后兜底显示窗口，避免「点了菜单没反应」。`main.tsx` 在捕获阶段拦截 F5 / Ctrl+R，防止刷新清空窗口启动上下文。不读取 / 保存主窗口的窗口几何、页签、分组或最近仓库。
@@ -65,7 +65,7 @@
 |---|---|
 | `get_window_bootstrap` / `take_pending_launches` | 当前窗口 `{ kind: main \| explorer, requests }`；bootstrap 可重复调用并始终返回创建时的初始请求（页面刷新后仍能恢复），pending 仅由 `take_pending_launches` 排空 |
 | `show_current_window` / `focus_main_window` / `open_repository_in_main` | 显示当前轻量窗口；确保并聚焦主窗口；把仓库路径排入主窗口 Open 请求 |
-| `get_explorer_integration_info` / `set_explorer_context_menu_enabled` | `{ supported }` / `{ enabled, items, alwaysShowAllCommands }`；items 为强类型 action + placement（top / cascade / others / hidden），重复 action 拒绝、缺项按 hidden；任一上下文（目录 / 文件）整棵级联树超过 16 项返回错误 |
+| `get_explorer_integration_info` / `set_explorer_context_menu_enabled` | `{ supported }` / `{ enabled, items, alwaysShowAllCommands }`；items 为强类型 action + placement（top / cascade / others / hidden），重复 action 拒绝、缺项按 hidden；写入 `menu-config.txt` 并注册 Shell 扩展 DLL，不再限制菜单项数量 |
 | `get_explorer_action_icon` | `{ action } -> data:image/png;base64,... \| null`；从 `ICON_FILES` 内嵌菜单 ICO 的第一帧取 16×16 PNG，供轻量窗口标题栏复用；失败时返回 `null` |
 | `resolve_explorer_target` / `resolve_ignore_target` | `{ repo, scope: repository \| directory \| file, relativePath }`；文件从父目录 open，拒绝仓库外与 `.git` 内部路径；ignore 版本在选中路径恰为仓库根时尝试外层仓库并返回 `directory` |
 | `scoped_history` | 从 `HEAD` 取历史；目录按 pathspec 过滤，文件启用 `--follow`；最多 5000 条 |
@@ -93,7 +93,7 @@
 - 新 Apply patch 窗口调用 `git apply` / `git am` 时保留原始终端输出与退出码；`git am` 冲突会留下仓库操作状态，窗口内提供 continue / skip / abort，并在主窗口 ConflictCenter 中按 `applyPatch` 处理。
 - 轻量窗口只写 Git / 本机界面状态；主窗口配置、页签、分组、布局与窗口几何仍只由完整 App 写入，避免多窗口覆盖。轻量动作窗口自身尺寸按动作写入独立的 localStorage 键（`explorerWindowState.ts`），不属于主窗口几何。
 - Windows 不允许重命名正被其它进程作为**当前工作目录**的目录，`git mv` 会报 `Permission denied`；Rename 面板检测该错误并提示关闭终端 / 编辑器 / Agent 或切换其目录，同时对可能是杀毒 / 索引造成的瞬时占用重试两次（工作区已部分移动时不重试）。
-- 注册表计划带应用所有权标记，预先检查并支持幂等与失败回滚，不删除外部队列键。Windows 11 本期位于经典「显示更多选项」，不实现 COM / MSIX 一级菜单；不注册驱动器或桌面背景。
+- 注册表计划带应用所有权标记，预先检查并支持幂等与失败回滚，不删除外部键。Shell 扩展 DLL 通过 HKCU `Software\Classes\CLSID` 与 `ContextMenuHandlers\GitExtensions` 注册，当前用户即可生效；Windows 11 中位于经典「显示更多选项」，不实现 MSIX 一级菜单；不注册驱动器或桌面背景。DLL 由 `src-tauri/build.rs` 在 Windows 构建时以独立 Cargo 清单编译并嵌入主程序，无新增第三方依赖。
 - 上一版嵌套分组布局的 `GitExt.Menu\groups`、`GitExt.Group.*` 以及上一版平铺分组键都已纳入 known 计划做 remove-only 清理；`winreg` 的 `create_subkey` 会隐式创建中间键，计划里必须显式包含这类父键，否则禁用后空键会阻止祖先键清理。Explorer 在 `(Default)` 为空时按子键名排序，所以平铺命令键仍带数字前缀。
-- 外部启动参数由 single-instance 插件以字符串转发，非 Unicode 路径不在保证范围；静态菜单不能复刻上游 COM 按 Git 仓库状态动态增删命令的能力。
+- 外部启动参数由 single-instance 插件以字符串转发，非 Unicode 路径不在保证范围；DLL 菜单按配置与选中项类型动态生成，但尚未按 Git 仓库状态动态增删命令。
 - exe 路径取 `current_exe()`，安装版与便携版一致。便携目录移动后必须重新启用；卸载自动清理不在本期，卸载前先关闭菜单。

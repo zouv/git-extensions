@@ -429,6 +429,19 @@ function AppShell({ initialLaunches = [] }: { initialLaunches?: LaunchRequest[] 
   }, []);
   const dismissNotice = useCallback((id: number) => setNotices((prev) => prev.filter((notice) => notice.id !== id)), []);
   const clearNotices = useCallback(() => setNotices([]), []);
+  // 已启用资源管理器菜单的用户升级后自动同步一次：旧版注册表级联菜单会迁移为
+  // Shell 扩展 DLL，且 exe 路径随升级 / 移动自动刷新。
+  const explorerMenuSynced = useRef(false);
+  useEffect(() => {
+    if (explorerMenuSynced.current) return;
+    explorerMenuSynced.current = true;
+    if (TEST_REPO || !settings.explorerContextMenuEnabled) return;
+    void api.setExplorerContextMenuEnabled(
+      true,
+      explorerMenuItems(settings.explorerContextMenuPlacements),
+      settings.explorerAlwaysShowAllCommands,
+    ).catch((error) => notify("", "error", "同步资源管理器右键菜单失败", String(error)));
+  }, [notify, settings.explorerAlwaysShowAllCommands, settings.explorerContextMenuEnabled, settings.explorerContextMenuPlacements]);
 
   const openRepo = useCallback(async (path: string, options?: { groupId?: string; alias?: string }): Promise<RepoInfo | null> => {
     const trimmed = path.trim();

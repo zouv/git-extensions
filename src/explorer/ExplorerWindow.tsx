@@ -68,6 +68,7 @@ function BranchWindow({ action, target, message }: { action: "checkout-branch" |
     repoPath={target.repo.path}
     branches={branches}
     initialMode={action === "create-branch" ? "create" : "checkout"}
+    compact
     onClose={() => void closeCurrentWindow()}
     onChanged={() => undefined}
     setMessage={message}

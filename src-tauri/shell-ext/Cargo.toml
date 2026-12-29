@@ -1,0 +1,12 @@
+[package]
+name = "git-extensions-shell"
+version = "0.20.0"
+edition = "2021"
+
+[lib]
+name = "git_extensions_shell"
+crate-type = ["cdylib"]
+
+[profile.release]
+opt-level = "s"
+lto = true

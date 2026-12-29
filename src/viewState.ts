@@ -192,6 +192,39 @@ export function isHunkRow(row: InlineRow | SplitRow): boolean {
   return (row.kind === "line" && row.line.kind === "hunk") || (row.kind === "whole" && row.line.kind === "hunk");
 }
 
+export interface DiffChangeRange {
+  /** 连续变更块的起始 / 结束显示行下标（含两端）。 */
+  start: number;
+  end: number;
+  /** 首个变更行所属 hunk 下标，用于高亮对应 hunk 头。 */
+  hunkIndex: number | null;
+}
+
+const isChangeRow = (row: InlineRow | SplitRow): boolean => {
+  if (row.kind === "line" || row.kind === "whole") return row.line.kind === "add" || row.line.kind === "del";
+  if (row.kind === "pair") return row.left?.kind === "del" || row.right?.kind === "add";
+  return false;
+};
+
+const changeRowHunkIndex = (row: InlineRow | SplitRow): number | null => {
+  if (row.kind === "line" || row.kind === "whole") return row.line.hunkIndex;
+  if (row.kind === "pair") return row.left?.hunkIndex ?? row.right?.hunkIndex ?? null;
+  return null;
+};
+
+/** 把连续的新增 / 删除显示行合并为差异块，作为上一处 / 下一处定位目标。 */
+export function buildDiffChangeRanges(rows: readonly (InlineRow | SplitRow)[]): DiffChangeRange[] {
+  const ranges: DiffChangeRange[] = [];
+  let current: DiffChangeRange | null = null;
+  rows.forEach((row, index) => {
+    if (!isChangeRow(row)) { current = null; return; }
+    if (current && current.end === index - 1) { current.end = index; return; }
+    current = { start: index, end: index, hunkIndex: changeRowHunkIndex(row) };
+    ranges.push(current);
+  });
+  return ranges;
+}
+
 export interface DiffOverviewRange {
   kind: "add" | "del";
   start: number;

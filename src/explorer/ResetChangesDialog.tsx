@@ -75,22 +75,32 @@ export default function ResetChangesDialog({ repoPath, initialPath, onClose, onC
 
   return <Dialog title="重置更改" onClose={onClose} busy={busy} footer={<>
     <button disabled={busy} onClick={onClose}>取消</button>
-    <button className="danger-button" disabled={busy || entries.length === 0} onClick={() => void reset()}>重置</button>
+    <button className="danger-button" disabled={busy || entries.length === 0} onClick={() => void reset()}>
+      {entries.length > 0 ? `重置 ${entries.length} 个文件` : "重置"}
+    </button>
   </>}>
     <div className="dialog-form">
-      <div className="settings-note">确定要重置{scopePath ? ` ${scopePath} 的` : "当前仓库的"}未提交更改吗？此操作无法通过 Git 恢复。</div>
+      <div className="dialog-danger-banner" role="note">
+        确定要重置{scopePath ? <> <code>{scopePath}</code> 下的</> : "当前仓库的"}未提交更改吗？此操作无法通过 Git 恢复。
+      </div>
       {!status && !error && <div className="panel-hint"><span className="spinner" /> 正在读取工作区…</div>}
       {status && entries.length === 0 && !error && <div className="panel-hint">没有可重置的变更。</div>}
-      {entries.length > 0 && <div className="reset-change-list" role="list">
-        {entries.map((entry) => <div key={`${entry.path}:${entry.status}`} className="reset-change-row">
-          <span className={`file-status status-${entry.status}`}>{entry.status === "conflicted" ? "!" : entry.status[0].toUpperCase()}</span>
-          <span className="file-path">{entry.path}</span>
-        </div>)}
-      </div>}
-      <label className={canDeleteNew ? "checkbox-row" : "checkbox-row muted"}>
-        <input type="checkbox" disabled={busy || !canDeleteNew} checked={deleteNew} onChange={(e) => setDeleteNew(e.target.checked)} />
-        <span>同时删除新增文件 / 目录{!hasNew ? "（没有新增文件）" : !hasExisting ? "（只有新增文件）" : ""}</span>
-      </label>
+      {entries.length > 0 && <section className="dialog-section">
+        <div className="dialog-section-head"><strong>受影响的文件</strong><span className="count-badge">{entries.length}</span></div>
+        <div className="reset-change-list" role="list">
+          {entries.map((entry) => <div key={`${entry.path}:${entry.status}`} className="reset-change-row">
+            <span className={`file-status status-${entry.status}`}>{entry.status === "conflicted" ? "!" : entry.status[0].toUpperCase()}</span>
+            <span className="file-path" title={entry.path}>{entry.path}</span>
+          </div>)}
+        </div>
+      </section>}
+      <section className="dialog-section">
+        <div className="dialog-section-head"><strong>重置选项</strong></div>
+        <label className={canDeleteNew ? "checkbox-row" : "checkbox-row muted"}>
+          <input type="checkbox" disabled={busy || !canDeleteNew} checked={deleteNew} onChange={(e) => setDeleteNew(e.target.checked)} />
+          <span>同时删除新增文件 / 目录{!hasNew ? "（没有新增文件）" : !hasExisting ? "（只有新增文件，将强制删除）" : ""}</span>
+        </label>
+      </section>
       {error && <InlineError message={error} />}
     </div>
   </Dialog>;

@@ -21,6 +21,7 @@ export interface BranchInfo {
   isHead: boolean;
   isRemote: boolean;
   oid: string;
+  upstream?: string | null;
 }
 
 export interface BranchDeleteStatus {

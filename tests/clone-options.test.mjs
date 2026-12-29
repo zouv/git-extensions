@@ -19,7 +19,7 @@ test("分支下拉默认只提供查询项，查询结果按需加载", () => {
 });
 
 test("三个勾选项带说明并映射到 clone options 参数", () => {
-  for (const label of ["Initialize all submodules", "depth 1", "single-branch"]) {
+  for (const label of ["初始化所有子模块", "浅克隆 depth 1", "仅克隆选中分支", "--recurse-submodules", "--depth 1", "--single-branch"]) {
     assert.ok(dialog.includes(label), label);
   }
   assert.match(dialog, /git clone --recurse-submodules/);

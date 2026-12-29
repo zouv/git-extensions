@@ -1079,3 +1079,119 @@ fn clone_options_and_remote_branch_query_are_validated_and_applied() {
     )
     .is_err());
 }
+
+#[test]
+fn set_branch_upstream_writes_remote_and_merge_for_local_branch() {
+    let workspace = Workspace::new();
+    let repo = workspace.repo("set-upstream");
+    repo.commit("tracked.txt", "main\n");
+    git::cli::create_branch(repo.path(), "feature/topic".into(), None).unwrap();
+
+    // 未配置远程或分支不存在时必须拒绝；不能写入悬空的上游配置。
+    assert!(git::cli::set_branch_upstream(
+        repo.path(),
+        "feature/topic".into(),
+        "origin".into(),
+        None,
+    )
+    .is_err());
+    git::cli::remote_add(
+        repo.path(),
+        "origin".into(),
+        "https://example.com/repo.git".into(),
+    )
+    .unwrap();
+    assert!(git::cli::set_branch_upstream(
+        repo.path(),
+        "missing".into(),
+        "origin".into(),
+        None,
+    )
+    .is_err());
+    assert!(git::cli::set_branch_upstream(
+        repo.path(),
+        "feature/topic".into(),
+        "origin".into(),
+        Some("-bad".into()),
+    )
+    .is_err());
+
+    git::cli::set_branch_upstream(
+        repo.path(),
+        "feature/topic".into(),
+        "origin".into(),
+        None,
+    )
+    .unwrap();
+    let git_repo = repo.repo();
+    let config = git_repo.config().unwrap();
+    assert_eq!(
+        config
+            .get_string("branch.feature/topic.remote")
+            .unwrap(),
+        "origin"
+    );
+    assert_eq!(
+        config
+            .get_string("branch.feature/topic.merge")
+            .unwrap(),
+        "refs/heads/feature/topic"
+    );
+    let listed = git::repo::get_branches(repo.path()).unwrap();
+    let feature = listed.iter().find(|branch| branch.name == "feature/topic").unwrap();
+    assert_eq!(feature.upstream.as_deref(), Some("origin/feature/topic"));
+    assert!(listed.iter().all(|branch| !branch.is_remote || branch.upstream.is_none()));
+
+    // 当前分支已配置上游后，PushInfo 能读到。
+    git::cli::checkout_branch(repo.path(), "feature/topic".into()).unwrap();
+    let push_info = git::cli::get_push_info(repo.path()).unwrap();
+    assert!(push_info.has_upstream);
+    assert_eq!(push_info.upstream.as_deref(), Some("origin/feature/topic"));
+
+    // 可用 remoteBranch 指定不同的远程分支名。
+    git::cli::set_branch_upstream(
+        repo.path(),
+        "feature/topic".into(),
+        "origin".into(),
+        Some("main".into()),
+    )
+    .unwrap();
+    assert_eq!(
+        repo.repo()
+            .config()
+            .unwrap()
+            .get_string("branch.feature/topic.merge")
+            .unwrap(),
+        "refs/heads/main"
+    );
+}
+
+#[test]
+fn staging_and_unstaging_many_paths_uses_stdin_not_command_line() {
+    let workspace = Workspace::new();
+    let repo = workspace.repo("many-paths");
+    repo.commit("base.txt", "base\n");
+    let mut paths = Vec::new();
+    let padding = "x".repeat(70);
+    for index in 0..600 {
+        let name = format!("file-{index:04}-{padding}.txt");
+        repo.write(&name, &format!("content {index}\n"));
+        paths.push(name);
+    }
+    // 路径总长度远超 Windows 32K 命令行限制；旧实现会在 CreateProcess 报 os error 206。
+    let total: usize = paths.iter().map(|path| path.len() + 1).sum();
+    assert!(total > 35_000, "test paths should exceed the Windows command-line limit");
+
+    git::cli::stage_files(repo.path(), paths.clone()).unwrap();
+    let status = git::status::get_status(repo.path()).unwrap();
+    assert_eq!(status.staged.len(), paths.len());
+
+    git::cli::unstage_files(repo.path(), paths.clone()).unwrap();
+    let status = git::status::get_status(repo.path()).unwrap();
+    assert_eq!(status.staged.len(), 0);
+    assert_eq!(status.unstaged.len(), paths.len());
+
+    git::cli::delete_untracked_files(repo.path(), paths.clone()).unwrap();
+    let status = git::status::get_status(repo.path()).unwrap();
+    assert_eq!(status.unstaged.len(), 0);
+}

@@ -3,7 +3,6 @@ import type { AppSettings, GroupNavMode } from "../settings";
 import type { ExplorerAction, ExplorerMenuPlacement } from "../types";
 import {
   EXPLORER_MENU_ACTIONS, EXPLORER_MENU_GROUPS, explorerMenuLevelCounts, explorerMenuPreview,
-  MAX_MENU_LEVEL_ITEMS,
 } from "../explorerMenu";
 import Dialog from "../ui/Dialog";
 import { useDirtyClose } from "../ui/useDirtyClose";
@@ -58,15 +57,8 @@ export default function SettingsDialog({ settings, onSave, onApply, onClose, exp
   };
   const preview = explorerMenuPreview(draft.explorerContextMenuPlacements, draft.explorerAlwaysShowAllCommands);
   const levels = explorerMenuLevelCounts(draft.explorerContextMenuPlacements, draft.explorerAlwaysShowAllCommands);
-  const hasLevelIssue = !draft.explorerAlwaysShowAllCommands && levels.issues.length > 0;
-  // 关闭菜单时应允许保存超限配置；只有启用时才阻止注册。
-  const levelIssue = draft.explorerContextMenuEnabled && hasLevelIssue;
   const applyOrSave = async (mode: "apply" | "save") => {
     if (saving) return;
-    if (levelIssue) {
-      setSaveError(`菜单层级超出限制：${levels.issues.join("；")}`);
-      return;
-    }
     setSaving(true);
     setSaveError("");
     try {
@@ -95,8 +87,8 @@ export default function SettingsDialog({ settings, onSave, onApply, onClose, exp
     {applied && !dirty && <div className="settings-applied" role="status">设置已应用</div>}
     <div className="settings-footer-actions">
       <button type="button" disabled={saving} onClick={requestClose}>取消</button>
-      <button type="button" disabled={saving || levelIssue || !dirty} title={levelIssue ? "请先调整菜单层级到限制以内" : undefined} onClick={() => void applyOrSave("apply")}>{saving ? "处理中…" : "应用"}</button>
-      <button type="button" className="primary" disabled={saving || levelIssue} title={levelIssue ? "请先调整菜单层级到限制以内" : undefined} onClick={() => void applyOrSave("save")}>{saving ? "保存中…" : "保存"}</button>
+      <button type="button" disabled={saving || !dirty} onClick={() => void applyOrSave("apply")}>{saving ? "处理中…" : "应用"}</button>
+      <button type="button" className="primary" disabled={saving} onClick={() => void applyOrSave("save")}>{saving ? "保存中…" : "保存"}</button>
     </div>
   </>}>
     <div className="settings-layout">
@@ -147,7 +139,7 @@ export default function SettingsDialog({ settings, onSave, onApply, onClose, exp
           <fieldset className="shell-settings-section" disabled={saving || !explorerIntegrationSupported}>
             <legend>Windows 资源管理器集成</legend>
             <label className="setting-row"><span>启用资源管理器 Git Extensions 右键菜单</span><input type="checkbox" checked={draft.explorerContextMenuEnabled} onChange={(e) => update("explorerContextMenuEnabled", e.target.checked)} /></label>
-            <p className="settings-description">为目录、目录背景和文件添加菜单，仅对当前用户生效，无需管理员权限。文件菜单不包含 Clone / Create new repository；Windows 11 中位于“显示更多选项”。</p>
+            <p className="settings-description">通过本机 Shell 扩展 DLL 为目录、目录背景和文件添加菜单，仅对当前用户生效，无需管理员权限。文件菜单不包含 Clone / Create new repository；Windows 11 中位于“显示更多选项”。</p>
           </fieldset>
           <fieldset className="shell-settings-section" disabled={saving || !explorerIntegrationSupported}>
             <legend>级联右键菜单</legend>
@@ -157,13 +149,10 @@ export default function SettingsDialog({ settings, onSave, onApply, onClose, exp
               <span>一级 {levels.level1} 项（系统菜单）</span>
               <span>二级 {levels.level2} 项（含 Others）</span>
               <span>三级 {levels.level3} 项</span>
-              <span>级联合计：目录 {levels.directoryTotal} / 文件 {levels.fileTotal} 项（上限 {MAX_MENU_LEVEL_ITEMS}）</span>
+              <span>级联合计：目录 {levels.directoryTotal} / 文件 {levels.fileTotal} 项（不受数量限制）</span>
               {draft.explorerAlwaysShowAllCommands && <span>已启用“始终显示全部命令”，层级设置不生效</span>}
             </div>
-            {hasLevelIssue && <div className="shell-level-warning" role="alert">
-              {levels.issues.map((issue) => <div key={issue}>⚠ {issue}。</div>)}
-              {!draft.explorerContextMenuEnabled && <div>当前菜单未启用，可先保存；启用前需调整到上限以内。</div>}
-            </div>}
+
             <div className="shell-command-columns">
               <div className="shell-command-list" role="group" aria-label="资源管理器命令">
                 {EXPLORER_MENU_GROUPS.map((group) => <div className="shell-command-group" key={group.id}>
@@ -215,7 +204,7 @@ export default function SettingsDialog({ settings, onSave, onApply, onClose, exp
                 {preview.topLevel.length === 0 && preview.groups.length === 0 && preview.otherGroups.length === 0 && <div className="settings-note">（无菜单项）</div>}
               </div>
             </div>
-            <div className="settings-note">菜单位置：一级 = 系统右键菜单（紧贴 Git Extensions 下方）；二级 = Git Extensions 子菜单；三级 = 其他 (Others) 子菜单；隐藏 = 不显示。Windows 对整棵级联菜单（Git Extensions 子菜单 + 其他子菜单）合计最多渲染 16 个命令，超出部分会被系统静默丢弃；设置页按目录 / 文件上下文分别提示，不会自动移动其它命令。一级是系统右键菜单，不受此限制。便携版移动程序位置后，请重新启用菜单。</div>
+            <div className="settings-note">菜单位置：一级 = 系统右键菜单（紧贴 Git Extensions 下方）；二级 = Git Extensions 子菜单；三级 = 其他 (Others) 子菜单；隐藏 = 不显示。菜单通过本机 Shell 扩展 DLL 动态生成，不再受注册表级联菜单的 16 项数量限制。便携版移动程序位置后，请重新启用菜单以刷新启动路径。</div>
           </fieldset>
           {!explorerIntegrationSupported && <div className="settings-note" role="status">当前操作系统不支持资源管理器右键菜单集成。</div>}
         </>}

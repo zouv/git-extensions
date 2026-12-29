@@ -21,6 +21,7 @@ dist/
 
 # Rust / Tauri
 src-tauri/target/
+src-tauri/shell-ext/target/
 src-tauri/gen/
 
 # AI 工具的本地会话 / 个人设置（项目共享的 .claude/settings.json 与 skills 要入库）

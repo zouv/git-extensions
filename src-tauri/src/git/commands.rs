@@ -407,6 +407,16 @@ pub async fn remote_remove(path: String, name: String) -> GitResult<String> {
 }
 
 #[tauri::command]
+pub async fn set_branch_upstream(
+    path: String,
+    branch: String,
+    remote: String,
+    remote_branch: Option<String>,
+) -> GitResult<String> {
+    run_blocking(move || cli::set_branch_upstream(path, branch, remote, remote_branch)).await
+}
+
+#[tauri::command]
 pub async fn get_merged_branches(path: String) -> GitResult<Vec<String>> {
     super::operations::run_read(move || super::repo::get_merged_branches(path)).await
 }

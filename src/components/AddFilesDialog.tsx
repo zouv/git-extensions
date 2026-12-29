@@ -66,17 +66,22 @@ export default function AddFilesDialog({ repoPath, initialFilter, onClose, onCha
 
   return <Dialog title="添加文件" onClose={close} busy={busy} footer={<>
     <button disabled={busy} onClick={close}>取消</button>
-    <button disabled={busy || !filter.trim()} onClick={() => void showFiles()}>显示文件</button>
-    <button className="primary" disabled={busy || !filter.trim()} onClick={() => void addFiles()}>添加文件</button>
+    <button disabled={busy || !filter.trim()} title="执行 git add --dry-run，不修改暂存区" onClick={() => void showFiles()}>仅预览（dry-run）</button>
+    <button className="primary" disabled={busy || !filter.trim()} title="执行 git add，把匹配文件加入暂存区" onClick={() => void addFiles()}>执行添加</button>
   </>}>
     <div className="dialog-form">
-      <label><span>过滤 / 路径（Git pathspec，可填文件、目录或通配符）</span><input data-autofocus disabled={busy} value={filter} onChange={(e) => { setFilter(e.target.value); setOutput(null); setError(""); }} placeholder="例如 . 或 src/*.ts" /></label>
-      <label className="checkbox-row"><input type="checkbox" disabled={busy} checked={force} onChange={(e) => { setForce(e.target.checked); setOutput(null); }} /><span>强制添加被忽略的文件 (<code>-f</code>)</span></label>
-      <div className="settings-note">「显示文件」只执行 <code>git add --dry-run</code>，不会修改暂存区；「添加文件」会真正执行 <code>git add</code>。</div>
-      {output && <div className={`command-output${output.exitCode === 0 ? "" : " command-output-error"}`}>
-        <div className="panel-hint">退出码：{output.exitCode ?? "未知"}</div>
-        <pre>{outputText || "（无输出）"}</pre>
-      </div>}
+      <section className="dialog-section">
+        <div className="dialog-section-head"><strong>添加范围</strong></div>
+        <label className="dialog-field"><span>路径 / 通配符（Git pathspec）</span><input data-autofocus disabled={busy} value={filter} onChange={(e) => { setFilter(e.target.value); setOutput(null); setError(""); }} placeholder="例如 . 或 src/*.ts" /></label>
+        <label className="checkbox-row"><input type="checkbox" disabled={busy} checked={force} onChange={(e) => { setForce(e.target.checked); setOutput(null); }} /><span>强制添加被忽略的文件 (<code>-f</code>)</span></label>
+      </section>
+      {output && <section className="dialog-section">
+        <div className="dialog-section-head"><strong>预览结果（未修改暂存区）</strong><span className="muted">退出码 {output.exitCode ?? "未知"}</span></div>
+        <div className={`command-output${output.exitCode === 0 ? "" : " command-output-error"}`}>
+          <pre>{outputText || "（无输出）"}</pre>
+        </div>
+      </section>}
+      {!output && <div className="settings-note">可先用「仅预览（dry-run）」确认将添加的文件，再点击「执行添加」写入暂存区。</div>}
       {error && <InlineError message={error} />}
     </div>
   </Dialog>;

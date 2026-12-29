@@ -4,6 +4,9 @@ use std::path::{Path, PathBuf};
 
 use crate::launch::ExplorerAction;
 
+#[path = "../../shell-shared/menu.rs"]
+mod shared_menu;
+
 const OWNER_VALUE: &str = "GitExtensionsOwner";
 const OWNER: &str = "git-extensions";
 const DEFAULT_VALUE: &str = "";
@@ -255,9 +258,14 @@ const LEGACY_NESTED_GROUPS: [LegacyGroupSpec; 5] = [
     },
 ];
 
-/// Windows silently drops commands beyond 16 in a registry cascading menu tree;
-/// the limit covers nested `ExtendedSubCommandsKey` levels (Others) as well.
-const MAX_MENU_LEVEL_ITEMS: usize = 16;
+const SHELL_HANDLER_KEYS: [&str; 3] = [
+    r"Software\Classes\Directory\shellex\ContextMenuHandlers\GitExtensions",
+    r"Software\Classes\Directory\Background\shellex\ContextMenuHandlers\GitExtensions",
+    r"Software\Classes\*\shellex\ContextMenuHandlers\GitExtensions",
+];
+
+#[cfg(target_os = "windows")]
+const SHELL_DLL_BYTES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/git_extensions_shell.dll"));
 
 /// The separator flags live on the first item of each group after the first.
 const ECF_SEPARATORBEFORE: u32 = 0x20;
@@ -518,28 +526,28 @@ pub fn set_enabled(
     {
         let placements = validate_placements(items)?;
         let mut registry = WinregRegistry;
-        let known = build_known_plan(None)?;
+        // 旧版本使用注册表级联菜单；known 同时覆盖旧键与新的 Shell 扩展注册键，
+        // 启用时自动清理旧菜单项，禁用时一并移除 DLL 注册。
+        let mut known = build_known_plan(None)?;
+        known.extend(build_shell_plan(Path::new("")));
         let result = if enabled {
-            // 关闭菜单时不应受层级上限阻挡，否则用户无法停用超限配置。
-            validate_levels(&placements, always_show_all_commands)?;
             let exe = std::env::current_exe().map_err(|error| {
                 ExplorerError::new(format!("cannot locate current executable: {error}"))
             })?;
-            let icons = prepare_icons();
-            let desired = build_configured_plan(
-                Some(&exe),
-                icons.as_deref(),
-                &placements,
-                always_show_all_commands,
-            )?;
+            prepare_icons();
+            write_menu_config(&exe, &placements, always_show_all_commands)?;
+            let dll = prepare_shell_dll()?;
+            let desired = build_shell_plan(&dll);
             reconcile(&mut registry, &known, &desired)
         } else {
-            disable(&mut registry, &known)
+            let result = disable(&mut registry, &known);
+            if let Ok(path) = menu_config_path() {
+                let _ = std::fs::remove_file(path);
+            }
+            result
         };
         if result.is_ok() {
-            // 开发 / 升级过程中可能留下当前 known 计划未覆盖的旧键（例如旧
-            // 分组顺序产生的 30.03.reset-file-changes）。它们既会出现在菜单里，
-            // 也占用 Windows 级联菜单的 16 项上限，因此在成功同步后清理。
+            // 清理当前 known 计划未覆盖的旧版遗留键，避免旧菜单项继续出现。
             let keep: &[PlannedKey] = if enabled { &known } else { &[] };
             if let Err(error) = cleanup_owned_leftovers(&mut registry, keep) {
                 eprintln!("failed to clean stale Explorer context menu keys: {error}");
@@ -604,45 +612,133 @@ fn validate_placements(
     Ok(placements)
 }
 
-/// Windows 对一棵 `ExtendedSubCommandsKey` 级联菜单（含 Others 子菜单）
-/// 合计最多渲染 16 个命令；超出部分会被静默丢弃。这里按目录 / 文件上下文
-/// 分别校验并返回明确错误，不自动把用户配置的菜单项挪到其它层级。
-fn validate_levels(
+fn placement_str(placement: MenuPlacement) -> &'static str {
+    match placement {
+        MenuPlacement::Top => "top",
+        MenuPlacement::Cascade => "cascade",
+        MenuPlacement::Others => "others",
+        MenuPlacement::Hidden => "hidden",
+    }
+}
+
+/// 注册 Shell 扩展 DLL：CLSID / InprocServer32 与三种上下文的
+/// ContextMenuHandlers 键。菜单项不再受注册表级联的 16 项限制。
+fn build_shell_plan(dll: &Path) -> Vec<PlannedKey> {
+    let clsid = format!("{{{}}}", shared_menu::SHELL_CLSID);
+    let clsid_root = format!(r"Software\Classes\CLSID\{clsid}");
+    let dll_path = dll.to_string_lossy().into_owned();
+    let mut plan = vec![
+        PlannedKey {
+            path: clsid_root.clone(),
+            values: owned_values(vec![value(
+                DEFAULT_VALUE,
+                "Git Extensions Shell Extension",
+            )]),
+            dwords: Vec::new(),
+        },
+        PlannedKey {
+            path: format!(r"{clsid_root}\InprocServer32"),
+            values: owned_values(vec![
+                value(DEFAULT_VALUE, dll_path),
+                value("ThreadingModel", "Apartment"),
+            ]),
+            dwords: Vec::new(),
+        },
+    ];
+    for root in SHELL_HANDLER_KEYS {
+        plan.push(PlannedKey {
+            path: root.to_owned(),
+            values: owned_values(vec![value(DEFAULT_VALUE, clsid.clone())]),
+            dwords: Vec::new(),
+        });
+    }
+    plan
+}
+
+#[cfg(target_os = "windows")]
+fn extension_data_dir() -> Result<PathBuf, ExplorerError> {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let directory = base.join("git-extensions");
+    std::fs::create_dir_all(&directory)
+        .map_err(|error| ExplorerError::new(format!("cannot create {directory:?}: {error}")))?;
+    Ok(directory)
+}
+
+#[cfg(target_os = "windows")]
+fn content_hash(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+/// 把内嵌 DLL 释放到 `%LOCALAPPDATA%\git-extensions\bin`，用内容哈希命名，
+/// 避免 Explorer 已加载旧 DLL 时覆盖被占用文件。返回可注册的 DLL 路径。
+#[cfg(target_os = "windows")]
+fn prepare_shell_dll() -> Result<PathBuf, ExplorerError> {
+    let directory = extension_data_dir()?.join("bin");
+    std::fs::create_dir_all(&directory)
+        .map_err(|error| ExplorerError::new(format!("cannot create {directory:?}: {error}")))?;
+    let name = format!("git_extensions_shell_{:016x}.dll", content_hash(SHELL_DLL_BYTES));
+    let target = directory.join(name);
+    let current_ok = std::fs::read(&target).is_ok_and(|existing| existing == SHELL_DLL_BYTES);
+    if !current_ok {
+        std::fs::write(&target, SHELL_DLL_BYTES)
+            .map_err(|error| ExplorerError::new(format!("cannot write {target:?}: {error}")))?;
+    }
+    if let Ok(entries) = std::fs::read_dir(&directory) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path == target {
+                continue;
+            }
+            if path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| {
+                    name.starts_with("git_extensions_shell_") && name.ends_with(".dll")
+                })
+            {
+                // 旧版本可能仍被 Explorer 占用，清理失败不影响当前注册。
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+    Ok(target)
+}
+
+#[cfg(target_os = "windows")]
+fn menu_config_path() -> Result<PathBuf, ExplorerError> {
+    Ok(extension_data_dir()?.join("menu-config.txt"))
+}
+
+#[cfg(target_os = "windows")]
+fn write_menu_config(
+    exe: &Path,
     placements: &[MenuPlacement; ExplorerAction::ALL.len()],
     always_show_all_commands: bool,
 ) -> Result<(), ExplorerError> {
-    if always_show_all_commands {
-        return Ok(());
+    let exe_text = exe
+        .to_str()
+        .ok_or_else(|| ExplorerError::new("current executable path is not valid Unicode"))?;
+    let mut config = format!(
+        "exe={exe_text}\nalways={}\n",
+        usize::from(always_show_all_commands)
+    );
+    for action in ExplorerAction::ALL {
+        config.push_str(&format!(
+            "{}={}\n",
+            action.as_str(),
+            placement_str(placements[action as usize])
+        ));
     }
-    // Directory 与 Directory\Background 的 supports 规则相同，只需检查一次；
-    // 文件上下文可用的命令不同，需要单独统计。
-    for (label, context) in [("directory", CONTEXTS[0]), ("file", CONTEXTS[2])] {
-        let cascade = GROUPS
-            .iter()
-            .flat_map(|group| group.actions.iter())
-            .filter(|action| {
-                context.supports(**action)
-                    && placements[**action as usize] == MenuPlacement::Cascade
-            })
-            .count();
-        let others = GROUPS
-            .iter()
-            .flat_map(|group| group.actions.iter())
-            .filter(|action| {
-                context.supports(**action) && placements[**action as usize] == MenuPlacement::Others
-            })
-            .count();
-        let total = cascade + usize::from(others > 0) + others;
-        if total > MAX_MENU_LEVEL_ITEMS {
-            return Err(ExplorerError::new(format!(
-                "{label} context cascaded menu has {total} commands (limit {MAX_MENU_LEVEL_ITEMS}, \
-                 including Others and its subitems): {cascade} direct + {} Others + {others} subitems; \
-                 move commands to the top level or hide them",
-                usize::from(others > 0),
-            )));
-        }
-    }
-    Ok(())
+    let path = menu_config_path()?;
+    std::fs::write(&path, config)
+        .map_err(|error| ExplorerError::new(format!("cannot write {path:?}: {error}")))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2062,47 +2158,68 @@ mod tests {
     }
 
     #[test]
-    fn cascade_total_is_limited_per_context() {
-        let directory_actions: Vec<_> = GROUPS
+    fn shell_extension_plan_registers_clsid_and_context_handlers() {
+        let dll = Path::new(r"C:\Users\alice\AppData\Local\git-extensions\bin\shell.dll");
+        let plan = build_shell_plan(dll);
+        let clsid = format!("{{{}}}", shared_menu::SHELL_CLSID);
+        let clsid_root = format!(r"Software\Classes\CLSID\{clsid}");
+        assert!(plan.iter().any(|key| key.path == clsid_root));
+        let server = plan
             .iter()
-            .flat_map(|group| group.actions.iter().copied())
-            .filter(|action| CONTEXTS[0].supports(*action))
-            .collect();
-        let file_actions: Vec<_> = GROUPS
+            .find(|key| key.path == format!(r"{clsid_root}\InprocServer32"))
+            .unwrap();
+        assert!(server.values.iter().any(|value| {
+            value.name == DEFAULT_VALUE && value.value == dll.to_string_lossy()
+        }));
+        assert!(server
+            .values
             .iter()
-            .flat_map(|group| group.actions.iter().copied())
-            .filter(|action| CONTEXTS[2].supports(*action))
-            .collect();
-        assert_eq!(directory_actions.len(), 19);
-        assert_eq!(file_actions.len(), 11);
-
-        // 目录上下文的直排项 + Others + Others 子项合计不能超过 16。
-        let mut placements = [MenuPlacement::Hidden; ExplorerAction::ALL.len()];
-        for action in directory_actions.iter().take(13) {
-            placements[*action as usize] = MenuPlacement::Cascade;
+            .any(|value| value.name == "ThreadingModel" && value.value == "Apartment"));
+        for root in SHELL_HANDLER_KEYS {
+            let key = plan.iter().find(|key| key.path == root).unwrap();
+            assert!(key
+                .values
+                .iter()
+                .any(|value| value.name == DEFAULT_VALUE && value.value == clsid));
         }
-        for action in directory_actions.iter().skip(13).take(3) {
-            placements[*action as usize] = MenuPlacement::Others;
-        }
-        let error = validate_levels(&placements, false).unwrap_err();
-        assert!(error.to_string().contains("directory context"));
-        assert!(error.to_string().contains("17 commands"));
-        // 校验不会修改用户配置。
-        assert_eq!(
-            placements[directory_actions[13] as usize],
-            MenuPlacement::Others
-        );
+        // 19 个目录命令全部放到二级菜单也不再报错：DLL 不受 16 项限制。
+        let mut placements = [MenuPlacement::Cascade; ExplorerAction::ALL.len()];
+        placements[ExplorerAction::Settings as usize] = MenuPlacement::Others;
+        assert!(validate_placements(
+            ExplorerAction::ALL
+                .iter()
+                .map(|action| ExplorerMenuItem {
+                    action: *action,
+                    placement: placements[*action as usize],
+                })
+                .collect(),
+        )
+        .is_ok());
+    }
 
-        // 少一项直排即可容纳 Others 及其全部子项。
-        placements[directory_actions[0] as usize] = MenuPlacement::Hidden;
-        assert!(validate_levels(&placements, false).is_ok());
-
-        // 文件上下文只统计文件可用命令：全部放到 Others 仍不超限。
-        let mut file_placements = [MenuPlacement::Hidden; ExplorerAction::ALL.len()];
-        for action in &file_actions {
-            file_placements[*action as usize] = MenuPlacement::Others;
+    #[test]
+    fn shared_shell_spec_matches_action_table() {
+        assert_eq!(shared_menu::SHELL_ACTIONS.len(), ACTIONS.len());
+        for spec in &ACTIONS {
+            let shared = shared_menu::SHELL_ACTIONS
+                .iter()
+                .find(|item| item.id == spec.action.as_str())
+                .unwrap_or_else(|| panic!("missing shared spec for {}", spec.action));
+            assert_eq!(shared.label, spec.label);
+            assert_eq!(shared.icon, spec.icon);
+            for context in CONTEXTS {
+                assert_eq!(
+                    shared_menu::shell_action_supported(
+                        spec.action.as_str(),
+                        context.file_context,
+                        context.background,
+                    ),
+                    context.supports(spec.action),
+                    "context mismatch for {}",
+                    spec.action
+                );
+            }
         }
-        assert!(validate_levels(&file_placements, false).is_ok());
     }
 
     #[test]

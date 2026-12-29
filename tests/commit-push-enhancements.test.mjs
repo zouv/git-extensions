@@ -54,7 +54,7 @@ test("变更面板目录树复用公共树构建并保留键盘导航", () => {
   assert.match(changesPanel, /buildFileTreeRows\(sorted\.map/);
   assert.match(changesPanel, /viewMode === "tree"/);
   assert.match(changesPanel, /kind: "dir"; dir: string/);
-  assert.match(changesPanel, /onKeyDown=\{\(event\) => listKeyDown\(event, side, visibleFiles\)\}/);
+  assert.match(changesPanel, /onKeyDown=\{\(event\) => listKeyDown\(event, side, data\)\}/);
 });
 
 test("变更文件列表宽度不再夹取上限", () => {

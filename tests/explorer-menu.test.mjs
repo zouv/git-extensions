@@ -8,7 +8,7 @@ const url = "data:text/javascript;base64," + Buffer.from(ts.transpileModule(sour
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
 }).outputText).toString("base64");
 const {
-  EXPLORER_MENU_ACTIONS, MAX_MENU_LEVEL_ITEMS, defaultExplorerMenuPlacements, explorerMenuItems,
+  EXPLORER_MENU_ACTIONS, defaultExplorerMenuPlacements, explorerMenuItems,
   explorerMenuLevelCounts, explorerMenuPreview, normalizeExplorerMenuPlacements,
 } = await import(url);
 
@@ -49,15 +49,14 @@ test("级联项按使用场景分组且顶级项不重复出现", () => {
   assert.equal(grouped.some((action) => preview.topLevel.some((item) => item.action === action)), false);
 });
 
-test("级别计数按上下文校验整个级联树的 16 项上限，且不自动移动命令", () => {
+test("级别计数按上下文统计命令数，且不再受 16 项上限限制", () => {
   const actions = EXPLORER_MENU_ACTIONS.map((item) => item.action);
   const allCascade = setPlacements(actions, "cascade");
-  // 目录上下文可用 19 项、文件上下文 11 项；全部直排时目录上下文超限。
+  // 目录上下文可用 19 项、文件上下文 11 项；全部直排也不报超限。
   assert.equal(explorerMenuLevelCounts(allCascade, false).directoryTotal, 19);
   assert.equal(explorerMenuLevelCounts(allCascade, false).fileTotal, 11);
-  assert.equal(explorerMenuLevelCounts(allCascade, false).issues.length, 1);
+  assert.equal(explorerMenuLevelCounts(allCascade, false).issues.length, 0);
 
-  // 用户场景：13 个目录直排 + Others（自身 1 项）+ 3 个目录子项 = 17。
   const directoryActions = [
     "clone", "create-repository", "open-repository", "commit", "pull", "push", "view-stash",
     "view-changes", "checkout-branch", "checkout-revision", "create-branch", "view-files",
@@ -66,22 +65,10 @@ test("级别计数按上下文校验整个级联树的 16 项上限，且不自�
   const user = placementsWith("hidden");
   for (const action of directoryActions.slice(0, 13)) user[action] = "cascade";
   for (const action of directoryActions.slice(13, 16)) user[action] = "others";
-  const over = explorerMenuLevelCounts(user, false);
-  assert.equal(over.directoryTotal, 17);
-  assert.equal(over.issues.length, 1);
-  assert.match(over.issues[0], /目录上下文级联菜单共 17 项/);
-  // 校验不会改配置。
+  const counts = explorerMenuLevelCounts(user, false);
+  assert.equal(counts.directoryTotal, 17);
+  assert.equal(counts.issues.length, 0);
   assert.equal(user[directoryActions[13]], "others");
-
-  // 少一个直排项即可容纳 Others 及其全部子项。
-  user[directoryActions[0]] = "hidden";
-  assert.equal(explorerMenuLevelCounts(user, false).directoryTotal, 16);
-  assert.equal(explorerMenuLevelCounts(user, false).issues.length, 0);
-
-  // 文件专用命令只计入文件上下文；全部放 Others 也不会超过 16。
-  const fileOnly = ["open-with-difftool", "apply-patch"];
-  const fileOthers = setPlacements([...fileOnly, "add-files", "reset-file-changes", "rename", "settings", "view-files", "open-repository", "repository-settings"], "others");
-  assert.equal(explorerMenuLevelCounts(fileOthers, false).issues.length, 0);
 });
 
 test("预览区分一级、二级与 Others 三级", () => {

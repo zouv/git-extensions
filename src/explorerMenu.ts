@@ -16,9 +16,6 @@ export const EXPLORER_MENU_GROUPS: readonly ExplorerMenuGroupSpec[] = [
   { id: "settings", label: "设置" },
 ];
 
-/** 注册表级联菜单整棵树（含 Others 子项）最多渲染 16 个命令；只提示，不自动调整用户配置。 */
-export const MAX_MENU_LEVEL_ITEMS = 16;
-
 export interface ExplorerMenuActionSpec {
   action: ExplorerAction;
   label: string;
@@ -82,11 +79,12 @@ export interface ExplorerMenuLevelCounts {
   directoryTotal: number;
   /** 文件上下文级联菜单实际命令数。 */
   fileTotal: number;
+  /** 保留字段：Shell 扩展 DLL 菜单不再有 16 项限制，始终为空。 */
   issues: string[];
 }
 
-// 与 Rust `Context::supports` 保持一致：Windows 的 16 项上限按上下文
-// 实际渲染的命令数计算，文件专用 / 目录专用命令不会同时出现。
+// 与 Rust `Context::supports` 保持一致：按上下文实际渲染的命令数统计，
+// 文件专用 / 目录专用命令不会同时出现。
 const DIRECTORY_ONLY_ACTIONS = new Set<ExplorerAction>([
   "clone", "create-repository", "commit", "pull", "push", "view-stash", "view-changes",
   "checkout-branch", "checkout-revision", "create-branch",
@@ -100,11 +98,7 @@ function contextSupports(action: ExplorerAction, fileContext: boolean): boolean 
   return true;
 }
 
-/**
- * 统计各级菜单项数量与 Windows 级联菜单的实际容量。
- * `ExtendedSubCommandsKey` 生成的整棵级联菜单（含 Others 子菜单）最多
- * 渲染 16 个命令，超出部分会被静默丢弃；这里只提示，不自动修改配置。
- */
+/** 统计各级菜单项数量（Shell 扩展 DLL 动态生成菜单，不再受 16 项限制）。 */
 export function explorerMenuLevelCounts(
   placements: ExplorerMenuPlacements,
   alwaysShowAll: boolean,
@@ -133,16 +127,7 @@ export function explorerMenuLevelCounts(
   };
   const directoryTotal = contextTotal(false);
   const fileTotal = contextTotal(true);
-  const issues: string[] = [];
-  for (const [label, total] of [["目录", directoryTotal], ["文件", fileTotal]] as const) {
-    if (total > MAX_MENU_LEVEL_ITEMS) {
-      issues.push(
-        `${label}上下文级联菜单共 ${total} 项，超过 Windows 上限 ${MAX_MENU_LEVEL_ITEMS} 项`
-        + `（含 Others 及其子项），请把至少 ${total - MAX_MENU_LEVEL_ITEMS} 项改为一级或隐藏`,
-      );
-    }
-  }
-  return { level1, level2Direct, level2, level3, directoryTotal, fileTotal, issues };
+  return { level1, level2Direct, level2, level3, directoryTotal, fileTotal, issues: [] };
 }
 
 export function explorerMenuPreview(placements: ExplorerMenuPlacements, alwaysShowAll: boolean) {

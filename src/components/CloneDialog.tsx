@@ -239,7 +239,7 @@ export default function CloneDialog({ initialParent, onOpen, onClose, onBusyChan
       ? <div className="dialog-form">
         <label><span>远程仓库 URL</span><input data-autofocus disabled={busy} value={url} onChange={(e) => { updateUrl(e.target.value); setRemoteBranches(null); }} placeholder="https://example.com/owner/repository.git" /></label>
         <label><span>目标目录（将克隆到这里）</span><div className="path-input-row"><input disabled={busy} value={destination} onChange={(e) => { setDestination(e.target.value); setDestinationEdited(true); }} /><button type="button" disabled={busy} onClick={() => void browse()}>浏览…</button></div></label>
-        <label><span>Branch（可选，默认使用远端 HEAD）</span>
+        <label><span>分支（可选，默认使用远端 HEAD）</span>
           <div className="branch-combo">
             <input disabled={busy} value={options.branch} onChange={(e) => setOptions((prev) => ({ ...prev, branch: e.target.value }))} placeholder={branchMenuLabel("")} aria-label="分支名称" />
             <button type="button" disabled={busy} aria-expanded={branchMenuOpen} aria-label="分支列表" onClick={() => setBranchMenuOpen((open) => !open)}>▾</button>
@@ -257,9 +257,9 @@ export default function CloneDialog({ initialParent, onOpen, onClose, onBusyChan
             </div>}
           </div>
         </label>
-        <label className="checkbox-row" title="同时递归克隆并初始化所有子模块（git clone --recurse-submodules）"><input type="checkbox" disabled={busy} checked={options.initSubmodules} onChange={(e) => setOptions((prev) => ({ ...prev, initSubmodules: e.target.checked }))} />Initialize all submodules</label>
-        <label className="checkbox-row" title="只下载最近一次提交，创建浅克隆（git clone --depth 1）；不能与需要完整历史的场景同时使用"><input type="checkbox" disabled={busy} checked={options.depthOne} onChange={(e) => setOptions((prev) => ({ ...prev, depthOne: e.target.checked }))} />depth 1</label>
-        <label className="checkbox-row" title="只跟踪选中分支的历史，减小克隆体积（git clone --single-branch）"><input type="checkbox" disabled={busy} checked={options.singleBranch} onChange={(e) => setOptions((prev) => ({ ...prev, singleBranch: e.target.checked }))} />single-branch</label>
+        <label className="checkbox-row" title="同时递归克隆并初始化所有子模块（git clone --recurse-submodules）"><input type="checkbox" disabled={busy} checked={options.initSubmodules} onChange={(e) => setOptions((prev) => ({ ...prev, initSubmodules: e.target.checked }))} />初始化所有子模块 (<code>--recurse-submodules</code>)</label>
+        <label className="checkbox-row" title="只下载最近一次提交，创建浅克隆（git clone --depth 1）；不能与需要完整历史的场景同时使用"><input type="checkbox" disabled={busy} checked={options.depthOne} onChange={(e) => setOptions((prev) => ({ ...prev, depthOne: e.target.checked }))} />浅克隆 depth 1 (<code>--depth 1</code>)</label>
+        <label className="checkbox-row" title="只跟踪选中分支的历史，减小克隆体积（git clone --single-branch）"><input type="checkbox" disabled={busy} checked={options.singleBranch} onChange={(e) => setOptions((prev) => ({ ...prev, singleBranch: e.target.checked }))} />仅克隆选中分支 (<code>--single-branch</code>)</label>
         <div className="settings-note">资源管理器所选目录仅作为默认父目录；未指定时请手动选择目标目录。凭证由本机 Git credential helper 处理，应用不会保存凭证；分支列表仅在点击「查询远程分支」后读取。</div>
         {error && <div className="inline-error" role="alert">{error}</div>}
       </div>

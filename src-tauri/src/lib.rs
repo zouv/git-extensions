@@ -96,6 +96,7 @@ pub fn run(launch_request: Option<launch::LaunchRequest>) {
             git::commands::remote_set_url,
             git::commands::remote_rename,
             git::commands::remote_remove,
+            git::commands::set_branch_upstream,
             git::commands::get_merged_branches,
             git::commands::fetch,
             git::commands::fetch_with_progress,

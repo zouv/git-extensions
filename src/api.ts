@@ -117,6 +117,8 @@ export const api = {
     writeInvoke<string>("remote_rename", { path, oldName, newName }),
   remoteRemove: (path: string, name: string) =>
     writeInvoke<string>("remote_remove", { path, name }),
+  setBranchUpstream: (path: string, branch: string, remote: string, remoteBranch?: string | null) =>
+    writeInvoke<string>("set_branch_upstream", { path, branch, remote, remoteBranch }),
   getMergedBranches: (path: string) => invoke<string[]>("get_merged_branches", { path }),
   getAheadBehind: (path: string) => invoke<AheadBehind | null>("get_ahead_behind", { path }),
   fetch: (path: string, remote?: string, prune = false) =>
